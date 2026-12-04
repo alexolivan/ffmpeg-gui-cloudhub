@@ -56,6 +56,7 @@ In professional broadcast, live production, and remote transmission environments
 - **RBAC Teams & Fine-Grained Node Authorization Claims**: Define reusable team capability templates (with an automatic conservative `Default Operators` template per tenant) and per-appliance overrides for teams or individual operators (`none`, `monitor`, `operate`, `manage`, `admin`) across domains, service/task types, and individual services/tasks. Includes live appliance service/task catalog inspection, reactive `Auto-Monitor` dependency evaluation, orphaned rule cleanup, end-to-end HMAC-SHA256 `authz_assertion` enforcement, and compatibility guards (`HTTP 426` / `WS 4003`) for restricted operators accessing nodes running `ffmpeg-gui < 2.68.0`.
 - **UNIX-Style Seed Prefixes**: Tenant seeds (`slug`) provide strict namespace separation (`[slug]_operator`), preventing cross-tenant username collisions while allowing intuitive, familiar naming.
 - **Cascade Renaming**: Superadmin changes to a tenant seed automatically propagate to associated user logins with collision validation.
+- **Hierarchical User Impersonation ("View As") (`v1.6.0`)**: Allows `superadmin` and `org_admin` administrators to preview the exact CloudHub view and proxied `ffmpeg-gui` permissions of subordinate users without logging out, while preserving unambiguous forensic attribution (`<actor> (as <target>)`) in CloudHub audit logs and edge assertions.
 - **Multi-Tenant Email & SMTP Delivery (`v1.7.0`)**: Dedicated **Settings → Email & SMTP** tab with Fernet-encrypted credentials at rest, strict isolation between the Platform Owner SMTP and each Tenant's own SMTP server, and optional onboarding/credential/access email delivery in Tenant and User provisioning flows (Superadmins can choose between Platform Owner SMTP and the Tenant's SMTP server).
 
 ![RBAC Teams & Capability Templates](docs/assets/screenshot3f.png)
@@ -180,9 +181,11 @@ CloudHub includes an automated test suite covering API endpoints, reverse tunnel
 PYTHONPATH=. python3 -m unittest discover -s backend/tests
 ```
 
-Build the frontend production bundle:
+Build the frontend production bundle (use `npm run build:prod` for low-RAM hosts, as invoked by `install.sh` and `update.sh`):
 ```bash
 cd frontend && npm run build
+# Or skip tsc type-checking on memory-constrained VPS updates:
+cd frontend && npm run build:prod
 ```
 
 ---
