@@ -24,15 +24,6 @@ export const ImpersonationBanner: React.FC<ImpersonationBannerProps> = ({
 }) => {
   const { t } = useTranslation();
   const imp = currentUser.impersonation;
-  if (!imp?.active || !imp.actor) {
-    return null;
-  }
-
-  const actor = imp.actor;
-  const targetRoleLabel =
-    currentUser.role === 'org_admin' || currentUser.role === 'tenant_admin'
-      ? t('auth.roleAdmin', 'Tenant Admin')
-      : t('auth.roleOperator', 'Operator');
 
   const quickSwitchGroups = useMemo(() => {
     const groups = new Map<string, ImpersonationCandidate[]>();
@@ -43,6 +34,16 @@ export const ImpersonationBanner: React.FC<ImpersonationBannerProps> = ({
     });
     return Array.from(groups.entries());
   }, [candidates]);
+
+  if (!imp?.active || !imp.actor) {
+    return null;
+  }
+
+  const actor = imp.actor;
+  const targetRoleLabel =
+    currentUser.role === 'org_admin' || currentUser.role === 'tenant_admin'
+      ? t('auth.roleAdmin', 'Tenant Admin')
+      : t('auth.roleOperator', 'Operator');
 
   return (
     <div
