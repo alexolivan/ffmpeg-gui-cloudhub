@@ -585,5 +585,19 @@
     "colOverride": "Override",
     "shortInherited": "Heretat ({{level}})",
     "viaDependency": "via {{consumer}}"
+  },
+  "impersonation": {
+    "hiddenBadge": "META-UI ADMIN · OCULT A L'USUARI",
+    "bannerSummary": "Veient com a @{{target}} ({{role}}) · Actor real auditat: @{{actor}}",
+    "switchQuickLabel": "Canvi ràpid",
+    "exitButton": "Sortir · Tornar a @{{actor}}",
+    "sidebarLabel": "Veure com a Usuari (Meta)",
+    "selectUserPlaceholder": "Seleccionar usuari per impersonar...",
+    "noCandidates": "Sense usuaris subordinats disponibles",
+    "groupAdmin": "Admins de Tenant",
+    "groupOperators": "Operadors",
+    "passwordLockedTitle": "El canvi de contrasenya està desactivat durant la impersonació.",
+    "passwordLockedDesc": "Surt del mode impersonació per gestionar les teves credencials o restablir contrasenyes a Usuaris i RBAC.",
+    "auditTag": "Impersonat"
   }
 }

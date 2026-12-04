@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from backend.database.db import SessionLocal
 from backend.database.models import User, EnrolledNode, AuditLog
-from backend.core.auth_manager import AuthManager
+from backend.core.auth_manager import AuthManager, IMPERSONATION_COOKIE_NAME
 from backend.core.telemetry_collector import telemetry_collector
 from backend.core.permissions_compiler import (
     compile_effective_claims,
@@ -192,6 +192,8 @@ JS_SHIM_TEMPLATE = """
       authChannel.onmessage = function(ev) {
         if (ev && ev.data && ev.data.type === 'LOGOUT') {
           terminateProxySession();
+        } else if (ev && ev.data && ev.data.type === 'IMPERSONATION_CHANGED') {
+          window.location.reload();
         }
       };
     }
@@ -201,6 +203,8 @@ JS_SHIM_TEMPLATE = """
     window.addEventListener('storage', function(ev) {
       if (ev && ev.key === 'cloudhub_logout_event') {
         terminateProxySession();
+      } else if (ev && ev.key === 'cloudhub_impersonation_event') {
+        window.location.reload();
       }
     });
   } catch(e) {}
@@ -209,44 +213,78 @@ JS_SHIM_TEMPLATE = """
 """
 
 
-def authenticate_user_from_request(request: Request, db) -> Optional[User]:
-    """Extract and validate user session from Bearer header or ch_session cookie."""
+def _resolve_proxy_session(
+    auth_header: Optional[str],
+    session_token: Optional[str],
+    imp_token: Optional[str],
+    db,
+) -> Tuple[Optional[User], Optional[User], bool, str]:
+    """Resolve (real_user, effective_user, is_impersonating, audit_username) for proxy requests."""
     token = None
-    auth = request.headers.get("authorization")
-    if auth and auth.lower().startswith("bearer "):
-        token = auth[7:].strip()
-    elif "ch_session" in request.cookies:
-        token = request.cookies.get("ch_session")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+    elif session_token:
+        token = session_token
 
     if not token:
-        return None
+        return None, None, False, "anonymous"
 
     def lookup(uid: int):
         return db.query(User).filter(User.id == uid).first()
 
-    return AuthManager.validate_session(token, lookup)
+    real_user = AuthManager.validate_session(token, lookup)
+    if not real_user:
+        return None, None, False, "anonymous"
+
+    target_user = (
+        AuthManager.validate_impersonation_token(imp_token, real_user, lookup)
+        if imp_token
+        else None
+    )
+    if target_user is not None:
+        audit_name = AuthManager.format_impersonated_username(
+            real_user.username, target_user.username
+        )
+        return real_user, target_user, True, audit_name
+
+    return real_user, real_user, False, real_user.username
+
+
+def resolve_proxy_session_from_request(
+    request: Request, db
+) -> Tuple[Optional[User], Optional[User], bool, str]:
+    """Resolve real/effective user and composite audit username from HTTP proxy request."""
+    return _resolve_proxy_session(
+        auth_header=request.headers.get("authorization"),
+        session_token=request.cookies.get("ch_session"),
+        imp_token=request.cookies.get(IMPERSONATION_COOKIE_NAME),
+        db=db,
+    )
+
+
+def resolve_proxy_session_from_ws(
+    websocket: WebSocket, db
+) -> Tuple[Optional[User], Optional[User], bool, str]:
+    """Resolve real/effective user and composite audit username from WebSocket proxy request."""
+    session_token = websocket.cookies.get("ch_session") or websocket.query_params.get("session_token")
+    return _resolve_proxy_session(
+        auth_header=websocket.headers.get("authorization"),
+        session_token=session_token,
+        imp_token=websocket.cookies.get(IMPERSONATION_COOKIE_NAME),
+        db=db,
+    )
+
+
+def authenticate_user_from_request(request: Request, db) -> Optional[User]:
+    """Extract and validate effective user session from Bearer header or cookies."""
+    _, effective_user, _, _ = resolve_proxy_session_from_request(request, db)
+    return effective_user
 
 
 def authenticate_user_from_ws(websocket: WebSocket, db) -> Optional[User]:
-    """Extract and validate user session for WebSocket upgrade requests."""
-    token = None
-    auth = websocket.headers.get("authorization")
-    if auth and auth.lower().startswith("bearer "):
-        token = auth[7:].strip()
-    elif "ch_session" in websocket.cookies:
-        token = websocket.cookies.get("ch_session")
-
-    if not token:
-        # Check query string fallback for WebSocket
-        token = websocket.query_params.get("session_token")
-
-    if not token:
-        return None
-
-    def lookup(uid: int):
-        return db.query(User).filter(User.id == uid).first()
-
-    return AuthManager.validate_session(token, lookup)
+    """Extract and validate effective user session for WebSocket upgrade requests."""
+    _, effective_user, _, _ = resolve_proxy_session_from_ws(websocket, db)
+    return effective_user
 
 
 def _node_lacks_authz_support(node_id: str, user: Optional[User], claims: dict) -> bool:
@@ -274,8 +312,8 @@ async def proxy_websocket_endpoint(
     subprotocol = "binary" if "binary" in requested_protocols else None
     await websocket.accept(subprotocol=subprotocol)
     with SessionLocal() as db:
-        user = authenticate_user_from_ws(websocket, db)
-        if not user:
+        real_user, user, _, audit_username = resolve_proxy_session_from_ws(websocket, db)
+        if not user or not real_user:
             await websocket.close(code=4001, reason="Authentication required")
             return
 
@@ -289,6 +327,7 @@ async def proxy_websocket_endpoint(
             return
 
         claims = compile_effective_claims(db, user, node)
+        claims["user"] = audit_username
         if _node_lacks_authz_support(node_id, user, claims):
             await websocket.close(
                 code=4003,
@@ -299,13 +338,13 @@ async def proxy_websocket_endpoint(
         sso_assertion = AuthManager.create_sso_assertion(
             node_id=node.node_id,
             tunnel_secret=node.tunnel_secret,
-            username=user.username,
+            username=audit_username,
             ttl_seconds=60,
         )
         authz_assertion = AuthManager.create_authz_assertion(
             node_id=node.node_id,
             tunnel_secret=node.tunnel_secret,
-            username=user.username,
+            username=audit_username,
             claims=claims,
             ttl_seconds=60,
         )
@@ -322,7 +361,7 @@ async def proxy_websocket_endpoint(
         query=query_str,
         headers=headers,
         sso_assertion=sso_assertion,
-        user_id=user.id,
+        user_id=real_user.id,
         authz_assertion=authz_assertion,
     )
 
@@ -339,7 +378,7 @@ async def proxy_http_endpoint(
     Rewrites HTML and cookies for multi-tab single-domain isolation.
     """
     with SessionLocal() as db:
-        user = authenticate_user_from_request(request, db)
+        _, user, _, username = resolve_proxy_session_from_request(request, db)
         if not user:
             # Check sso_assertion parameter from query if clicking direct link
             sso_param = request.query_params.get("sso_assertion")
@@ -364,13 +403,13 @@ async def proxy_http_endpoint(
             )
 
         claims = compile_effective_claims(db, user, node)
+        claims["user"] = username
         if _node_lacks_authz_support(node_id, user, claims):
             raise HTTPException(
                 status_code=426,
                 detail="Appliance firmware upgrade required for fine-grained permissions",
             )
 
-        username = user.username if user else "anonymous"
         sso_assertion = AuthManager.create_sso_assertion(
             node_id=node.node_id,
             tunnel_secret=node.tunnel_secret,

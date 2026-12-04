@@ -5,6 +5,7 @@ import secrets
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Any
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -24,7 +25,7 @@ from backend.database.models import (
 )
 from backend.core.auth_manager import AuthManager
 from backend.core.telemetry_collector import telemetry_collector
-from backend.routers.auth_routes import get_current_user, require_roles, get_client_ip
+from backend.routers.auth_routes import get_current_user, require_roles, get_client_ip, get_audit_username
 
 logger = logging.getLogger("cloudhub.api.tenants")
 router = APIRouter(prefix="/api/hub", tags=["tenants"])
@@ -219,6 +220,7 @@ def create_organization(
 def update_organization(
     org_id: int,
     req: UpdateOrgRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -294,12 +296,13 @@ def update_organization(
                     )
 
             # Apply user renames
+            audit_actor = get_audit_username(request, user)
             for u, new_uname in user_renames:
                 old_uname = u.username
                 u.username = new_uname
                 db.add(
                     AuditLog(
-                        username=user.username,
+                        username=audit_actor,
                         org_id=org.id,
                         action="UPDATE_USER",
                         target_type="user",
@@ -311,7 +314,7 @@ def update_organization(
             org.slug = new_slug
             db.add(
                 AuditLog(
-                    username=user.username,
+                    username=audit_actor,
                     org_id=org.id,
                     action="UPDATE_ORGANIZATION",
                     target_type="organization",
@@ -743,6 +746,7 @@ def update_user(
     prev_role = target_user.role
     prev_org_id = target_user.org_id
 
+    audit_actor = get_audit_username(request, current_user)
     if req.username:
         new_username = req.username.strip()
         if new_username != target_user.username:
@@ -760,7 +764,7 @@ def update_user(
             target_user.username = new_username
             db.add(
                 AuditLog(
-                    username=current_user.username,
+                    username=audit_actor,
                     org_id=target_user.org_id,
                     action="UPDATE_USER",
                     target_type="user",
@@ -773,13 +777,13 @@ def update_user(
         target_user.password_hash = AuthManager.hash_password(req.password)
         db.add(
             AuditLog(
-                username=current_user.username,
+                username=audit_actor,
                 org_id=target_user.org_id,
                 action="RESET_USER_PASSWORD",
                 target_type="user",
                 target_id=str(target_user.id),
                 ip_address=get_client_ip(request),
-                details=f"Password reset for user '{target_user.username}' by '{current_user.username}'",
+                details=f"Password reset for user '{target_user.username}' by '{audit_actor}'",
             )
         )
     if req.role:
@@ -1072,10 +1076,11 @@ def get_node_sso_url(
     if not AuthManager.can_user_access_node(db, current_user, node):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this node")
 
+    audit_user = get_audit_username(request, current_user)
     assertion = AuthManager.create_sso_assertion(
         node_id=node.node_id,
         tunnel_secret=node.tunnel_secret,
-        username=current_user.username,
+        username=audit_user,
         ttl_seconds=60,
     )
 
@@ -1083,7 +1088,7 @@ def get_node_sso_url(
     appliance_label = node.name or node.node_id
     db.add(
         AuditLog(
-            username=current_user.username,
+            username=audit_user,
             org_id=node.org_id,
             node_id=node.node_id,
             channel="cloudhub",
@@ -1091,12 +1096,12 @@ def get_node_sso_url(
             target_type="node",
             target_id=node.node_id,
             ip_address=client_ip,
-            details=f"Operator '{current_user.username}' opened remote session to appliance '{appliance_label}'",
+            details=f"Operator '{audit_user}' opened remote session to appliance '{appliance_label}'",
         )
     )
     db.commit()
 
-    sso_path = f"/proxy/{node.node_id}/?sso_assertion={assertion}"
+    sso_path = f"/proxy/{node.node_id}/?sso_assertion={quote(assertion, safe='')}"
     return {
         "status": "ok",
         "node_id": node.node_id,

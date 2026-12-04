@@ -18,6 +18,8 @@ DEFAULT_SERVER_SECRET = os.environ.get(
     "CLOUDHUB_SECRET_KEY", "cloudhub-default-insecure-secret-key-change-me"
 )
 PBKDF2_ITERATIONS = 600_000
+IMPERSONATION_COOKIE_NAME = "ch_impersonate"
+IMPERSONATION_TTL_SECONDS = 7200
 
 FULL_ADMIN_SCOPES: Dict[str, Any] = {
     "dashboard": "admin",
@@ -131,6 +133,90 @@ class AuthManager:
             return None
         except Exception as err:
             logger.debug("Session validation failed: %s", err)
+            return None
+
+    @staticmethod
+    def can_impersonate(actor: Optional[User], target: Optional[User]) -> bool:
+        """
+        Enforce strict hierarchical impersonation rules:
+        - superadmin: can impersonate any org_admin or group_operator (never another superadmin or self).
+        - org_admin: can impersonate group_operator users inside the exact same org_id only.
+        - group_operator / others: cannot impersonate anyone.
+        """
+        if not actor or not target or actor.id == target.id:
+            return False
+        if actor.role == "superadmin":
+            return target.role in ("org_admin", "group_operator")
+        if actor.role == "org_admin":
+            return (
+                target.role == "group_operator"
+                and actor.org_id is not None
+                and actor.org_id == target.org_id
+            )
+        return False
+
+    @staticmethod
+    def format_impersonated_username(actor_username: str, target_username: str) -> str:
+        """Format composite audit/edge username without colons so assertion parsing stays safe."""
+        clean_actor = str(actor_username or "admin").replace(":", "_").strip()
+        clean_target = str(target_username or "operator").replace(":", "_").strip()
+        combined = f"{clean_actor} (as {clean_target})"
+        if len(combined) <= 96:
+            return combined
+        return combined[:95].rstrip() + ")"
+
+    @staticmethod
+    def create_impersonation_token(
+        actor: User,
+        target: User,
+        expiry_seconds: int = IMPERSONATION_TTL_SECONDS,
+        server_secret: str = DEFAULT_SERVER_SECRET,
+    ) -> str:
+        """Create an HMAC-signed impersonation token bound to both actor and target password hashes."""
+        expiry = int(time.time() + expiry_seconds)
+        payload = f"{actor.id}:{target.id}:{expiry}"
+        secret_key = f"{server_secret}:{actor.password_hash}:{target.password_hash}".encode("utf-8")
+        signature = hmac.new(
+            secret_key, payload.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        return f"{payload}:{signature}"
+
+    @staticmethod
+    def validate_impersonation_token(
+        token: str,
+        actor: Optional[User],
+        lookup_user_fn: Callable[[int], Optional[User]],
+        server_secret: str = DEFAULT_SERVER_SECRET,
+    ) -> Optional[User]:
+        """Validate impersonation token against current actor session, hierarchy, and both password hashes."""
+        try:
+            if not token or not actor or not actor.password_hash:
+                return None
+            parts = token.split(":")
+            if len(parts) != 4:
+                return None
+            actor_id_str, target_id_str, expiry_str, signature = parts
+            if int(actor_id_str) != actor.id:
+                return None
+            if time.time() > int(expiry_str):
+                return None
+
+            target = lookup_user_fn(int(target_id_str))
+            if not target or not target.password_hash:
+                return None
+            if not AuthManager.can_impersonate(actor, target):
+                return None
+
+            secret_key = f"{server_secret}:{actor.password_hash}:{target.password_hash}".encode("utf-8")
+            payload = f"{actor_id_str}:{target_id_str}:{expiry_str}"
+            expected_sig = hmac.new(
+                secret_key, payload.encode("utf-8"), hashlib.sha256
+            ).hexdigest()
+            if hmac.compare_digest(expected_sig, signature):
+                return target
+            return None
+        except Exception as err:
+            logger.debug("Impersonation token validation failed: %s", err)
             return None
 
     @staticmethod

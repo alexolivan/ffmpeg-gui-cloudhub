@@ -69,6 +69,7 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
   const { t, i18n } = useTranslation();
   const isSuperadmin = currentUser?.role === 'superadmin';
   const isOrgAdmin = currentUser?.role === 'org_admin' || currentUser?.role === 'tenant_admin';
+  const isImpersonating = Boolean(currentUser?.impersonation?.active);
 
   // Platform general settings (superadmin)
   const [settings, setSettings] = useState<Record<string, any>>({
@@ -271,6 +272,7 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
   // Handler: Update Credentials (owner-profile for superadmin, change-password for org_admin/group_operator)
   const handleUpdateCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isImpersonating) return;
     setCredentialFeedback(null);
 
     if (!currentPassword) {
@@ -610,6 +612,20 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
         </div>
 
         <form onSubmit={handleUpdateCredentials} className="max-w-2xl space-y-4">
+          {isImpersonating && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-dashed border-amber-500/40 text-xs space-y-0.5">
+              <p className="font-bold text-amber-500">
+                {t('impersonation.passwordLockedTitle', 'Password editing is disabled during impersonation.')}
+              </p>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {t(
+                  'impersonation.passwordLockedDesc',
+                  'Exit impersonation mode to manage your own credentials or reset user passwords from Users & RBAC.'
+                )}
+              </p>
+            </div>
+          )}
+
           <p className="text-xs text-[var(--text-secondary)]">
             {isSuperadmin
               ? t('settings.security.description', 'Manage master platform owner credentials and administrative access.')
@@ -629,12 +645,12 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
               <input
                 type="text"
                 className={`w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-lg p-2.5 text-xs outline-none focus:border-red-500 text-[var(--text-primary)] font-mono transition-all ${
-                  !isSuperadmin ? 'opacity-60 cursor-not-allowed' : ''
+                  !isSuperadmin || isImpersonating ? 'opacity-60 cursor-not-allowed' : ''
                 }`}
                 value={ownerUsername}
-                onChange={(e) => isSuperadmin && setOwnerUsername(e.target.value)}
-                readOnly={!isSuperadmin}
-                disabled={!isSuperadmin}
+                onChange={(e) => isSuperadmin && !isImpersonating && setOwnerUsername(e.target.value)}
+                readOnly={!isSuperadmin || isImpersonating}
+                disabled={!isSuperadmin || isImpersonating}
                 placeholder={t('settings.security.ownerUsernamePlaceholder', 'Enter owner username')}
                 required={isSuperadmin}
               />
@@ -647,7 +663,8 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
               <input
                 type="password"
                 autoComplete="current-password"
-                className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-lg p-2.5 text-xs outline-none focus:border-red-500 text-[var(--text-primary)] transition-all"
+                disabled={isImpersonating}
+                className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-lg p-2.5 text-xs outline-none focus:border-red-500 text-[var(--text-primary)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder={t('settings.security.currentPasswordPlaceholder', 'Enter current password (required)')}
@@ -662,7 +679,8 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
               <input
                 type="password"
                 autoComplete="new-password"
-                className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-lg p-2.5 text-xs outline-none focus:border-red-500 text-[var(--text-primary)] transition-all"
+                disabled={isImpersonating}
+                className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-lg p-2.5 text-xs outline-none focus:border-red-500 text-[var(--text-primary)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder={t('settings.security.newPasswordPlaceholder', 'Leave empty to keep current password')}
@@ -676,7 +694,8 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
               <input
                 type="password"
                 autoComplete="new-password"
-                className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-lg p-2.5 text-xs outline-none focus:border-red-500 text-[var(--text-primary)] transition-all"
+                disabled={isImpersonating}
+                className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-lg p-2.5 text-xs outline-none focus:border-red-500 text-[var(--text-primary)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder={t('settings.security.confirmPasswordPlaceholder', 'Confirm new password')}
@@ -699,8 +718,8 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
           <div className="pt-1 flex justify-start">
             <button
               type="submit"
-              disabled={isUpdatingCredentials}
-              className="px-4 py-2 rounded-xl bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 font-bold text-xs tracking-wide transition-all cursor-pointer disabled:opacity-50"
+              disabled={isUpdatingCredentials || isImpersonating}
+              className="px-4 py-2 rounded-xl bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 font-bold text-xs tracking-wide transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isUpdatingCredentials
                 ? t('settings.security.updatingCredentials', 'Updating...')

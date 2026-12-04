@@ -251,6 +251,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ currentUser, selec
       return 'bg-brand-lime/15 text-brand-lime border-brand-lime/30';
     }
     if (
+      action.includes('IMPERSONATION') ||
       action.includes('RESTART') ||
       action.includes('UPDATE') ||
       action.includes('RENEW') ||
@@ -560,7 +561,14 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ currentUser, selec
                       {getNodeFriendlyName(entry.node_id)}
                     </td>
                     <td className="py-3 px-4 text-[var(--text-primary)] whitespace-nowrap">
-                      <span className="font-medium">{entry.username}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium">{entry.username}</span>
+                        {entry.username.includes(' (as ') && (
+                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                            {t('impersonation.auditTag', 'Impersonated')}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span

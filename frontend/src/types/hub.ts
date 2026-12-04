@@ -1,6 +1,26 @@
 export type UserRole = 'superadmin' | 'org_admin' | 'group_operator' | 'tenant_admin' | 'operator';
 export type VitalityStatus = 'online' | 'degraded' | 'offline' | 'unlinked';
 
+export interface ImpersonationActor {
+  id: number;
+  username: string;
+  role: UserRole;
+  org_id: number | null;
+}
+
+export interface ImpersonationInfo {
+  active: boolean;
+  actor: ImpersonationActor | null;
+}
+
+export interface ImpersonationCandidate {
+  id: number;
+  username: string;
+  role: UserRole;
+  org_id: number | null;
+  org_name?: string;
+}
+
 export interface User {
   id: number;
   username: string;
@@ -14,6 +34,7 @@ export interface User {
   all_groups_access?: boolean;
   include_ungrouped?: boolean;
   created_at?: string;
+  impersonation?: ImpersonationInfo;
 }
 
 export interface Organization {

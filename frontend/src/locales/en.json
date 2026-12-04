@@ -585,5 +585,19 @@
     "colOverride": "Override",
     "shortInherited": "Inherited ({{level}})",
     "viaDependency": "via {{consumer}}"
+  },
+  "impersonation": {
+    "hiddenBadge": "ADMIN META-UI · HIDDEN FROM USER",
+    "bannerSummary": "Viewing as @{{target}} ({{role}}) · Audited actor: @{{actor}}",
+    "switchQuickLabel": "Quick switch",
+    "exitButton": "Exit · Back to @{{actor}}",
+    "sidebarLabel": "View As User (Meta)",
+    "selectUserPlaceholder": "Select user to impersonate...",
+    "noCandidates": "No subordinate users available",
+    "groupAdmin": "Tenant Admins",
+    "groupOperators": "Operators",
+    "passwordLockedTitle": "Password editing is disabled during impersonation.",
+    "passwordLockedDesc": "Exit impersonation mode to manage your own credentials or reset user passwords from Users & RBAC.",
+    "auditTag": "Impersonated"
   }
 }

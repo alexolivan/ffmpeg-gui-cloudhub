@@ -5,6 +5,16 @@ All notable changes to `ffmpeg-gui-cloudhub` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-04
+
+### Added
+- **Hierarchical User Impersonation ("View As") & Forensic Attribution**:
+  - Added secondary HMAC-signed `ch_impersonate` HttpOnly session cookie (`backend/core/auth_manager.py`, `backend/routers/auth_routes.py`) allowing `superadmin` (to impersonate `org_admin` or `group_operator`) and `org_admin` (to impersonate `group_operator` within their tenant) to preview the exact CloudHub UI, node filtering, and edge appliance GUI/permissions of subordinate accounts without logging out.
+  - Added `GET /api/hub/auth/impersonate/candidates` and `POST /api/hub/auth/impersonate` anchored strictly to `real_user`, recording `IMPERSONATION_START` and `IMPERSONATION_STOP` events in `AuditLog`, invalidating impersonation automatically on password changes, and blocking `change-password` / `owner-profile` while impersonating.
+  - Updated `reverse_proxy.py`, `tenant_routes.py`, `permissions_routes.py`, and `backup_routes.py` so CloudHub audit entries and signed edge `sso_assertion` / `authz_assertion` assertions carry composite attribution `<actor> (as <target>)`, preserving unambiguous operator accountability on both CloudHub and edge appliances.
+  - Added distinct meta-UI controls (`ImpersonationBanner.tsx`, Sidebar selector in `Sidebar.tsx`, reload broadcast in `PROXY_INTERCEPTOR_SCRIPT`, locked password notice in `GeneralSettingsTab.tsx`, impersonation badges in `AuditLogsView.tsx`, and EN/ES/CA translations).
+  - Added `backend/tests/test_impersonation.py` covering hierarchy boundaries, fleet scoping, SSO/proxy claims, credential mutation blocking, password invalidation, and audit attribution.
+
 ## [1.5.3] - 2026-11-25
 
 ### Fixed

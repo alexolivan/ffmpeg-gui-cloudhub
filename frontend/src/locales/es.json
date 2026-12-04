@@ -585,5 +585,19 @@
     "colOverride": "Override",
     "shortInherited": "Heredado ({{level}})",
     "viaDependency": "vía {{consumer}}"
+  },
+  "impersonation": {
+    "hiddenBadge": "META-UI ADMIN · OCULTO AL USUARIO",
+    "bannerSummary": "Viendo como @{{target}} ({{role}}) · Actor real auditado: @{{actor}}",
+    "switchQuickLabel": "Cambio rápido",
+    "exitButton": "Salir · Volver a @{{actor}}",
+    "sidebarLabel": "Ver como Usuario (Meta)",
+    "selectUserPlaceholder": "Seleccionar usuario a impersonar...",
+    "noCandidates": "Sin usuarios subordinados disponibles",
+    "groupAdmin": "Admins de Tenant",
+    "groupOperators": "Operadores",
+    "passwordLockedTitle": "El cambio de contraseña está deshabilitado durante la impersonación.",
+    "passwordLockedDesc": "Sal del modo impersonación para gestionar tus propias credenciales o restablecer contraseñas en Usuarios y RBAC.",
+    "auditTag": "Impersonado"
   }
 }

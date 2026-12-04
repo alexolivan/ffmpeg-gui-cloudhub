@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import type { User, Organization } from './types/hub';
+import React, { useState, useEffect, useRef } from 'react';
+import type { User, Organization, ImpersonationCandidate } from './types/hub';
 import { Sidebar } from './components/Sidebar';
+import { ImpersonationBanner } from './components/ImpersonationBanner';
 import { LoginView } from './components/views/LoginView';
 import { FleetView } from './components/views/FleetView';
 import { AuditLogsView } from './components/views/AuditLogsView';
@@ -10,7 +11,10 @@ export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [activeView, setActiveView] = useState<string>('fleet');
   const [selectedOrgId, setSelectedOrgId] = useState<number | null>(null);
+  const preImpersonateOrgIdRef = useRef<number | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [impersonationCandidates, setImpersonationCandidates] = useState<ImpersonationCandidate[]>([]);
+  const [isSwitchingImpersonation, setIsSwitchingImpersonation] = useState(false);
   const [hubSettings, setHubSettings] = useState<Record<string, any>>({});
   const [publicBranding, setPublicBranding] = useState<{
     login_logo_text?: string;
@@ -91,6 +95,11 @@ export const App: React.FC = () => {
     }
 
     const effectiveRole = user?.role || currentUser?.role;
+    const realActorRole =
+      user?.impersonation?.actor?.role ||
+      currentUser?.impersonation?.actor?.role ||
+      effectiveRole;
+
     if (effectiveRole === 'superadmin') {
       try {
         const setRes = await fetch('/api/hub/settings', { credentials: 'include' });
@@ -100,6 +109,19 @@ export const App: React.FC = () => {
       } catch {
         // Non-blocking
       }
+    }
+
+    if (realActorRole === 'superadmin' || realActorRole === 'org_admin' || realActorRole === 'tenant_admin') {
+      try {
+        const candRes = await fetch('/api/hub/auth/impersonate/candidates', { credentials: 'include' });
+        if (candRes.ok) {
+          setImpersonationCandidates(await candRes.json());
+        }
+      } catch {
+        // Non-blocking
+      }
+    } else {
+      setImpersonationCandidates([]);
     }
   };
 
@@ -132,9 +154,64 @@ export const App: React.FC = () => {
     } finally {
       localStorage.removeItem('cloudhub_token');
       localStorage.removeItem('cloudhub_logout_event');
+      localStorage.removeItem('cloudhub_impersonation_event');
       setCurrentUser(null);
+      setImpersonationCandidates([]);
       setActiveView('fleet');
       setSelectedOrgId(null);
+      preImpersonateOrgIdRef.current = null;
+    }
+  };
+
+  const broadcastImpersonationChange = () => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const authChannel = new BroadcastChannel('cloudhub_auth');
+        authChannel.postMessage({ type: 'IMPERSONATION_CHANGED' });
+        authChannel.close();
+      }
+      localStorage.setItem('cloudhub_impersonation_event', Date.now().toString());
+    } catch {}
+  };
+
+  const handleImpersonate = async (targetUserId: number | null) => {
+    if (!currentUser || isSwitchingImpersonation) return;
+    setIsSwitchingImpersonation(true);
+    const wasImpersonating = Boolean(currentUser.impersonation?.active);
+    if (!wasImpersonating && targetUserId !== null) {
+      preImpersonateOrgIdRef.current = selectedOrgId;
+    }
+
+    try {
+      const token = localStorage.getItem('cloudhub_token');
+      const res = await fetch('/api/hub/auth/impersonate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
+        body: JSON.stringify({ user_id: targetUserId }),
+      });
+
+      if (res.ok) {
+        broadcastImpersonationChange();
+        if (targetUserId === null) {
+          setSelectedOrgId(preImpersonateOrgIdRef.current);
+          preImpersonateOrgIdRef.current = null;
+        }
+        await checkAuth();
+        if (targetUserId !== null) {
+          const targetCand = impersonationCandidates.find((c) => c.id === targetUserId);
+          if (targetCand?.role === 'group_operator' && activeView === 'audit') {
+            setActiveView('fleet');
+          }
+        }
+      }
+    } catch {
+      // Non-blocking
+    } finally {
+      setIsSwitchingImpersonation(false);
     }
   };
 
@@ -161,52 +238,68 @@ export const App: React.FC = () => {
     );
   }
 
+  const viewIdentityKey = `${currentUser.id}-${currentUser.impersonation?.active ? 'imp' : 'real'}`;
+
   return (
-    <div className="flex h-screen overflow-hidden bg-[var(--bg-dark)] text-[var(--text-primary)] transition-colors duration-300">
-      {/* ── Left Lateral Sidebar ── */}
-      <Sidebar
-        activeView={activeView}
-        onViewChange={(v) => {
-          if (v === 'audit' && (currentUser.role === 'operator' || currentUser.role === 'group_operator')) {
-            setActiveView('fleet');
-          } else {
-            setActiveView(v);
-          }
-        }}
+    <div className="flex flex-col h-screen overflow-hidden bg-[var(--bg-dark)] text-[var(--text-primary)] transition-colors duration-300">
+      <ImpersonationBanner
         currentUser={currentUser}
-        onLogout={handleLogout}
-        hubName={hubSettings?.hub_name || publicBranding?.hub_name || 'ffmpeg-gui CloudHub'}
-        logoText={hubSettings?.login_logo_text || publicBranding?.login_logo_text || 'CH'}
-        logoPath={hubSettings?.login_logo_url || publicBranding?.login_logo_url || undefined}
-        organizations={organizations}
-        selectedOrgId={selectedOrgId}
-        onSelectOrg={setSelectedOrgId}
+        candidates={impersonationCandidates}
+        isSwitching={isSwitchingImpersonation}
+        onSelectUser={(uid) => handleImpersonate(uid)}
+        onStopImpersonation={() => handleImpersonate(null)}
       />
 
-      {/* ── Main Canvas (Parity with ffmpeg-gui: No global topbar, full horizontal canvas) ── */}
-      <main className="flex-1 overflow-y-auto px-5 py-3.5 lg:px-6 lg:py-4">
-        {activeView === 'fleet' && (
-          <FleetView currentUser={currentUser} selectedOrgId={selectedOrgId} />
-        )}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* ── Left Lateral Sidebar ── */}
+        <Sidebar
+          activeView={activeView}
+          onViewChange={(v) => {
+            if (v === 'audit' && (currentUser.role === 'operator' || currentUser.role === 'group_operator')) {
+              setActiveView('fleet');
+            } else {
+              setActiveView(v);
+            }
+          }}
+          currentUser={currentUser}
+          onLogout={handleLogout}
+          hubName={hubSettings?.hub_name || publicBranding?.hub_name || 'ffmpeg-gui CloudHub'}
+          logoText={hubSettings?.login_logo_text || publicBranding?.login_logo_text || 'CH'}
+          logoPath={hubSettings?.login_logo_url || publicBranding?.login_logo_url || undefined}
+          organizations={organizations}
+          selectedOrgId={selectedOrgId}
+          onSelectOrg={setSelectedOrgId}
+          impersonationCandidates={impersonationCandidates}
+          onImpersonate={(uid) => handleImpersonate(uid)}
+          isSwitchingImpersonation={isSwitchingImpersonation}
+        />
 
-        {activeView === 'audit' &&
-          (currentUser.role === 'superadmin' ||
-            currentUser.role === 'org_admin' ||
-            currentUser.role === 'tenant_admin') && (
-            <AuditLogsView currentUser={currentUser} selectedOrgId={selectedOrgId} />
+        {/* ── Main Canvas (Parity with ffmpeg-gui: No global topbar, full horizontal canvas) ── */}
+        <main className="flex-1 overflow-y-auto px-5 py-3.5 lg:px-6 lg:py-4">
+          {activeView === 'fleet' && (
+            <FleetView key={viewIdentityKey} currentUser={currentUser} selectedOrgId={selectedOrgId} />
           )}
 
-        {activeView === 'settings' && (
-          <SettingsView
-            currentUser={currentUser}
-            selectedOrgId={selectedOrgId}
-            currentTheme={theme}
-            onThemeChange={setTheme}
-            onSettingsUpdated={fetchAppData}
-            onUserUpdated={checkAuth}
-          />
-        )}
-      </main>
+          {activeView === 'audit' &&
+            (currentUser.role === 'superadmin' ||
+              currentUser.role === 'org_admin' ||
+              currentUser.role === 'tenant_admin') && (
+              <AuditLogsView key={viewIdentityKey} currentUser={currentUser} selectedOrgId={selectedOrgId} />
+            )}
+
+          {activeView === 'settings' && (
+            <SettingsView
+              key={viewIdentityKey}
+              currentUser={currentUser}
+              selectedOrgId={selectedOrgId}
+              currentTheme={theme}
+              onThemeChange={setTheme}
+              onSettingsUpdated={() => fetchAppData()}
+              onUserUpdated={checkAuth}
+            />
+          )}
+        </main>
+      </div>
     </div>
   );
 };

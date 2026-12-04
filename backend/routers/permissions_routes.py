@@ -5,7 +5,7 @@ import json
 import time
 import logging
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,7 @@ from backend.core.permissions_compiler import (
     parse_team_claims,
 )
 from backend.core.tunnel_server import tunnel_server
-from backend.routers.auth_routes import get_current_user
+from backend.routers.auth_routes import get_current_user, get_audit_username
 
 logger = logging.getLogger("cloudhub.api.permissions")
 router = APIRouter(prefix="/api/hub", tags=["permissions"])
@@ -173,6 +173,7 @@ def list_org_teams(
 def create_org_team(
     org_id: int,
     req: TeamCreateRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -197,7 +198,7 @@ def create_org_team(
 
     db.add(
         AuditLog(
-            username=current_user.username,
+            username=get_audit_username(request, current_user),
             org_id=org_id,
             action="CREATE_TEAM",
             target_type="team",
@@ -214,6 +215,7 @@ def create_org_team(
 def update_team(
     team_id: int,
     req: TeamUpdateRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -234,7 +236,7 @@ def update_team(
 
     db.add(
         AuditLog(
-            username=current_user.username,
+            username=get_audit_username(request, current_user),
             org_id=team.org_id,
             action="UPDATE_TEAM",
             target_type="team",
@@ -267,6 +269,7 @@ def update_team_members(
 @router.delete("/teams/{team_id}")
 def delete_team(
     team_id: int,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -291,7 +294,7 @@ def delete_team(
 
     db.add(
         AuditLog(
-            username=current_user.username,
+            username=get_audit_username(request, current_user),
             org_id=org_id,
             action="DELETE_TEAM",
             target_type="team",
@@ -389,6 +392,7 @@ def get_node_permissions(
 def put_node_permissions(
     node_id: str,
     req: NodePermissionsPutRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -431,7 +435,7 @@ def put_node_permissions(
 
     db.add(
         AuditLog(
-            username=current_user.username,
+            username=get_audit_username(request, current_user),
             org_id=node.org_id,
             node_id=node.node_id,
             action="UPDATE_NODE_PERMISSIONS",

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { User, Organization } from '../types/hub';
-import { FleetIcon, AuditIcon, GearIcon, LogoutIcon, ChevronDownIcon, LayersIcon } from './Icons';
+import type { User, Organization, ImpersonationCandidate } from '../types/hub';
+import { FleetIcon, AuditIcon, GearIcon, LogoutIcon, ChevronDownIcon, LayersIcon, ShieldIcon } from './Icons';
 
 interface SidebarProps {
   activeView: string;
@@ -15,6 +15,9 @@ interface SidebarProps {
   organizations?: Organization[];
   selectedOrgId?: number | null;
   onSelectOrg?: (orgId: number | null) => void;
+  impersonationCandidates?: ImpersonationCandidate[];
+  onImpersonate?: (userId: number) => void;
+  isSwitchingImpersonation?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -29,10 +32,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
   organizations = [],
   selectedOrgId = null,
   onSelectOrg,
+  impersonationCandidates = [],
+  onImpersonate,
+  isSwitchingImpersonation = false,
 }) => {
   const { t } = useTranslation();
 
   const isSuperadmin = currentUser.role === 'superadmin';
+  const isOrgAdmin = currentUser.role === 'org_admin' || currentUser.role === 'tenant_admin';
+  const isImpersonating = Boolean(currentUser.impersonation?.active);
+  const canInitiateImpersonation = !isImpersonating && (isSuperadmin || isOrgAdmin) && Boolean(onImpersonate);
+
+  const visibleCandidates = React.useMemo(() => {
+    if (!canInitiateImpersonation) return [];
+    if (isSuperadmin && selectedOrgId !== null) {
+      return impersonationCandidates.filter((c) => c.org_id === selectedOrgId);
+    }
+    return impersonationCandidates;
+  }, [canInitiateImpersonation, isSuperadmin, selectedOrgId, impersonationCandidates]);
+
+  const groupedCandidates = React.useMemo(() => {
+    const groups = new Map<string, ImpersonationCandidate[]>();
+    visibleCandidates.forEach((c) => {
+      const label = c.org_name || 'Tenant';
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label)!.push(c);
+    });
+    return Array.from(groups.entries());
+  }, [visibleCandidates]);
 
   const activeOrg = organizations.find((o) => o.id === selectedOrgId);
   const userOrg = organizations.find((o) => o.id === currentUser.org_id);
@@ -313,6 +340,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {hubName}
               </span>
             ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Meta-UI Impersonation Switcher (hidden while impersonating or for operators) */}
+      {canInitiateImpersonation && (
+        <div className="hidden lg:block w-full px-3 mb-4">
+          <div className="p-2 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 space-y-1.5">
+            <div className="flex items-center gap-1.5 px-0.5 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-500">
+              <ShieldIcon size={11} />
+              <span>{t('impersonation.sidebarLabel', 'View As User (Meta)')}</span>
+            </div>
+            <div className="relative">
+              <select
+                value=""
+                disabled={isSwitchingImpersonation || visibleCandidates.length === 0}
+                onChange={(e) => {
+                  const uid = Number(e.target.value);
+                  if (uid) onImpersonate?.(uid);
+                }}
+                aria-label={t('impersonation.sidebarLabel', 'View As User (Meta)')}
+                className="w-full appearance-none bg-[var(--input-bg)] border border-[var(--glass-border)] hover:border-amber-500/50 text-[var(--text-primary)] text-xs rounded-lg px-2.5 py-1.5 pr-7 focus:outline-none focus:ring-1 focus:ring-amber-500 transition-all cursor-pointer font-medium truncate disabled:opacity-50"
+              >
+                <option value="" className="bg-[var(--bg-card)] text-[var(--text-secondary)]">
+                  {visibleCandidates.length === 0
+                    ? t('impersonation.noCandidates', 'No subordinate users available')
+                    : t('impersonation.selectUserPlaceholder', 'Select user to impersonate...')}
+                </option>
+                {isSuperadmin && selectedOrgId === null
+                  ? groupedCandidates.map(([orgName, list]) => (
+                      <optgroup key={orgName} label={`🏢 ${orgName}`} className="bg-[var(--bg-card)] text-[var(--text-primary)]">
+                        {list.map((cand) => (
+                          <option key={cand.id} value={cand.id} className="bg-[var(--bg-card)] text-[var(--text-primary)]">
+                            {cand.role === 'org_admin' ? '🛡️' : '👤'} @{cand.username}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))
+                  : visibleCandidates.map((cand) => (
+                      <option key={cand.id} value={cand.id} className="bg-[var(--bg-card)] text-[var(--text-primary)]">
+                        {cand.role === 'org_admin' ? '🛡️' : '👤'} @{cand.username}
+                      </option>
+                    ))}
+              </select>
+              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-amber-500">
+                <ChevronDownIcon size={12} />
+              </div>
+            </div>
           </div>
         </div>
       )}

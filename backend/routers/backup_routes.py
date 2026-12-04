@@ -5,7 +5,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Body
+from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Body
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -21,7 +21,7 @@ from backend.database.models import (
     SystemSettings,
     AuditLog,
 )
-from backend.routers.auth_routes import get_current_user
+from backend.routers.auth_routes import get_current_user, get_audit_username
 
 logger = logging.getLogger("cloudhub.api.backup")
 router = APIRouter(prefix="/api/hub/backup", tags=["backup"])
@@ -38,6 +38,7 @@ class BackupExportRequest(BaseModel):
 
 @router.post("/export")
 def export_backup_json(
+    request: Request,
     req: BackupExportRequest = Body(default_factory=BackupExportRequest),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -173,6 +174,7 @@ def export_backup_json(
                 }
             )
 
+    audit_actor = get_audit_username(request, current_user)
     now_iso = datetime.now(timezone.utc).isoformat()
     backup_payload = {
         "app": "ffmpeg-gui-cloudhub",
@@ -180,7 +182,7 @@ def export_backup_json(
         "timestamp": now_iso,
         "scope": effective_scope,
         "exported_by": {
-            "username": current_user.username,
+            "username": audit_actor,
             "role": current_user.role,
         },
         "tenant": {
@@ -201,7 +203,7 @@ def export_backup_json(
 
     db.add(
         AuditLog(
-            username=current_user.username,
+            username=audit_actor,
             org_id=target_org_id,
             action="EXPORT_BACKUP",
             target_type="backup",
@@ -291,6 +293,7 @@ def validate_backup_payload(
 
 @router.post("/import")
 def import_backup_payload(
+    request: Request,
     payload: Dict[str, Any] = Body(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -541,7 +544,7 @@ def import_backup_payload(
 
         db.add(
             AuditLog(
-                username=current_user.username,
+                username=get_audit_username(request, current_user),
                 org_id=target_org_id,
                 action="IMPORT_BACKUP",
                 target_type="backup",
