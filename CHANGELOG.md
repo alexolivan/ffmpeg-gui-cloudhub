@@ -5,6 +5,13 @@ All notable changes to `ffmpeg-gui-cloudhub` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.2] - 2026-12-04
+
+### Fixed
+- **Low-RAM VPS Frontend Build OOM (`update.sh`, `install.sh`, `frontend/package.json`)**:
+  - Added `"build:prod": "vite build"` to `frontend/package.json` so production updates skip running full `tsc -b` alongside Vite on memory-constrained VPS hosts (keeping `npm run build` unchanged for dev/CI).
+  - Updated `update.sh` and `install.sh` to cap `NODE_OPTIONS` with `--max-old-space-size=1536` when unset and prefer `npm run build:prod` when available.
+
 ## [1.6.1] - 2026-12-04
 
 ### Fixed

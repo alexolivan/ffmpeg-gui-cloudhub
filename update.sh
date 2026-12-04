@@ -52,7 +52,15 @@ fi
 # 3. Build frontend bundle
 echo "[3/4] Checking and building frontend SPA..."
 cd "${PROJ_DIR}/frontend"
-npm run build
+# Cap Node.js V8 heap to keep vite builds safe on low-RAM VPS instances
+if [[ "${NODE_OPTIONS:-}" != *"--max-old-space-size="* ]]; then
+    export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=1536"
+fi
+if grep -q '"build:prod"' package.json; then
+    npm run build:prod
+else
+    npm run build
+fi
 cd "${PROJ_DIR}"
 
 # 4. Migrate database schema if needed

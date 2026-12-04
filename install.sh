@@ -55,7 +55,15 @@ cd "${PROJ_DIR}/frontend"
 if [ ! -d "node_modules" ]; then
     npm install
 fi
-npm run build
+# Cap Node.js V8 heap and skip redundant tsc type-check during runtime VPS installs
+if [[ "${NODE_OPTIONS:-}" != *"--max-old-space-size="* ]]; then
+    export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=1536"
+fi
+if grep -q '"build:prod"' package.json; then
+    npm run build:prod
+else
+    npm run build
+fi
 cd "${PROJ_DIR}"
 
 # 4. Initialize Database & Seed Superadmin
