@@ -24,6 +24,7 @@ export interface ImpersonationCandidate {
 export interface User {
   id: number;
   username: string;
+  email?: string | null;
   role: UserRole;
   org_id: number | null;
   org_name?: string;
@@ -205,4 +206,37 @@ export interface NodePermissionsResponse {
     teams: Record<string, number>;
     users: Record<string, number>;
   };
+}
+
+export interface SmtpConfig {
+  scope: 'owner' | 'tenant';
+  org_id: number | null;
+  enabled: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_encryption: 'tls' | 'ssl' | 'none';
+  smtp_user: string;
+  smtp_password: string;
+  has_password?: boolean;
+  sender_email: string;
+  sender_name: string;
+  test_recipient_email: string;
+  updated_at?: string | null;
+}
+
+export interface EmailAvailability {
+  can_send: boolean;
+  owner_enabled: boolean;
+  owner_sender: string;
+  tenant_enabled: boolean;
+  tenant_sender: string;
+  allowed_sources: Array<'owner' | 'tenant'>;
+}
+
+export interface EmailNotificationResult {
+  requested: boolean;
+  sent: boolean;
+  source?: 'owner' | 'tenant' | null;
+  recipient?: string | null;
+  error?: string | null;
 }

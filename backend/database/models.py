@@ -43,6 +43,9 @@ class Organization(Base):
     enrollment_tokens = relationship(
         "EnrollmentToken", back_populates="organization", cascade="all, delete-orphan"
     )
+    smtp_config = relationship(
+        "SmtpConfig", back_populates="organization", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class NodeGroup(Base):
@@ -73,6 +76,7 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(100), unique=True, index=True, nullable=False)
+    email = Column(String(255), nullable=True, index=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(String(50), nullable=False)  # superadmin | org_admin | group_operator
     org_id = Column(
@@ -258,3 +262,27 @@ class NodePermissionOverride(Base):
     node = relationship("EnrolledNode", back_populates="permission_overrides")
     team = relationship("Team", back_populates="node_overrides")
     user = relationship("User", back_populates="node_overrides")
+
+
+class SmtpConfig(Base):
+    """Scoped SMTP configuration for Platform Owner ('owner') or Tenant ('org:<id>')."""
+    __tablename__ = "smtp_configs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    scope_key = Column(String(64), unique=True, index=True, nullable=False)
+    org_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    enabled = Column(Boolean, default=False, nullable=False)
+    smtp_host = Column(String(255), default="", nullable=False)
+    smtp_port = Column(Integer, default=587, nullable=False)
+    smtp_encryption = Column(String(16), default="tls", nullable=False)
+    smtp_user = Column(String(255), default="", nullable=False)
+    smtp_password_enc = Column(Text, default="", nullable=False)
+    sender_email = Column(String(255), default="", nullable=False)
+    sender_name = Column(String(150), default="", nullable=False)
+    test_recipient_email = Column(String(255), default="", nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    organization = relationship("Organization", back_populates="smtp_config")

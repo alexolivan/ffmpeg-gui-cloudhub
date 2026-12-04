@@ -5,6 +5,16 @@ All notable changes to `ffmpeg-gui-cloudhub` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-04
+
+### Added
+- **Multi-Tenant Email & SMTP Delivery (`SmtpConfig`, `email_service.py`, `email_routes.py`, DB Schema `1.3.0`)**:
+  - Dedicated `smtp_configs` table (`scope_key`: `"owner"` or `"org:<id>"`) with Fernet-encrypted SMTP passwords at rest and masked API responses.
+  - Added optional `email` column on `User` accounts (preserved in backup export/restore) and dedicated `/api/hub/email/{config,test,availability}` REST endpoints.
+  - Strict tenant isolation: Tenant Administrators manage only their own tenant's SMTP server and can never view or dispatch mail through the Platform Owner SMTP server. When a tenant has no active SMTP server, email sending controls are automatically disabled.
+  - Superadmins can configure both the global Platform Owner SMTP server and any tenant's SMTP server, and select which SMTP server (`owner` vs `tenant`) dispatches welcome, credential-update, or access-info emails when managing tenant users or onboarding a new tenant.
+  - Added **Settings → Email & SMTP** UI (`EmailSmtpTab.tsx`), email fields & delivery selectors inside `UsersTab.tsx` (Create User, Edit User, and Send Access Info modal) and `TenantsTab.tsx`, and EN/ES/CA translations.
+
 ## [1.6.2] - 2026-12-04
 
 ### Fixed

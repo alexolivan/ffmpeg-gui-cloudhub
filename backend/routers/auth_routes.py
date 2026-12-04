@@ -268,6 +268,7 @@ def login(
         "user": {
             "id": user.id,
             "username": user.username,
+            "email": user.email,
             "role": user.role,
             "org_id": user.org_id,
             "org_name": org_name,
@@ -294,6 +295,7 @@ def get_me(ctx: SessionContext = Depends(resolve_session_context)):
     return {
         "id": user.id,
         "username": user.username,
+        "email": user.email,
         "role": user.role,
         "org_id": user.org_id,
         "org_name": org_name,

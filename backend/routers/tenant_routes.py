@@ -26,6 +26,7 @@ from backend.database.models import (
 from backend.core.auth_manager import AuthManager
 from backend.core.telemetry_collector import telemetry_collector
 from backend.routers.auth_routes import get_current_user, require_roles, get_client_ip, get_audit_username
+from backend.services.email_service import normalize_email, send_user_access_email
 
 logger = logging.getLogger("cloudhub.api.tenants")
 router = APIRouter(prefix="/api/hub", tags=["tenants"])
@@ -41,6 +42,9 @@ class CreateOrgRequest(BaseModel):
     icon_data: Optional[str] = None
     admin_username: Optional[str] = None
     admin_password: str = Field(..., min_length=6)
+    admin_email: Optional[str] = None
+    send_welcome_email: bool = False
+    lang: str = "en"
 
 
 class UpdateOrgRequest(BaseModel):
@@ -64,10 +68,14 @@ class CreateUserRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=100)
     password: str = Field(..., min_length=6)
     role: str = Field("group_operator", pattern="^(org_admin|group_operator)$")
+    email: Optional[str] = None
     group_ids: Optional[List[int]] = None
     team_ids: Optional[List[int]] = None
     all_groups_access: bool = False
     include_ungrouped: bool = False
+    send_welcome_email: bool = False
+    mail_source: Optional[str] = None
+    lang: str = "en"
 
 
 class CreateUserGlobalRequest(BaseModel):
@@ -75,20 +83,33 @@ class CreateUserGlobalRequest(BaseModel):
     password: str = Field(..., min_length=6)
     role: str = Field("group_operator", pattern="^(org_admin|group_operator)$")
     org_id: Optional[int] = None
+    email: Optional[str] = None
     group_ids: Optional[List[int]] = None
     team_ids: Optional[List[int]] = None
     all_groups_access: bool = False
     include_ungrouped: bool = False
+    send_welcome_email: bool = False
+    mail_source: Optional[str] = None
+    lang: str = "en"
 
 
 class UpdateUserRequest(BaseModel):
     username: Optional[str] = Field(None, min_length=2, max_length=100)
     password: Optional[str] = Field(None, min_length=6)
     role: Optional[str] = Field(None, pattern="^(org_admin|group_operator)$")
+    email: Optional[str] = None
     org_id: Optional[int] = None
     group_ids: Optional[List[int]] = None
     all_groups_access: Optional[bool] = None
     include_ungrouped: Optional[bool] = None
+    send_notification_email: bool = False
+    mail_source: Optional[str] = None
+    lang: str = "en"
+
+
+class SendUserAccessEmailRequest(BaseModel):
+    mail_source: Optional[str] = None
+    lang: str = "en"
 
 
 class CreateTokenRequest(BaseModel):
@@ -151,6 +172,7 @@ def list_organizations(
 @router.post("/orgs")
 def create_organization(
     req: CreateOrgRequest,
+    request: Request,
     user: User = Depends(require_roles(["superadmin"])),
     db: Session = Depends(get_db),
 ):
@@ -170,6 +192,11 @@ def create_organization(
             detail=f"User with username '{admin_username}' already exists",
         )
 
+    try:
+        clean_admin_email = normalize_email(req.admin_email)
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
+
     # Atomic creation of Organization and its initial org_admin
     org = Organization(
         name=req.name.strip(),
@@ -181,6 +208,7 @@ def create_organization(
 
     org_admin = User(
         username=admin_username,
+        email=clean_admin_email,
         password_hash=AuthManager.hash_password(req.admin_password),
         role="org_admin",
         org_id=org.id,
@@ -188,9 +216,10 @@ def create_organization(
     db.add(org_admin)
     ensure_default_team_for_org(db, org.id)
 
+    audit_actor = get_audit_username(request, user)
     db.add(
         AuditLog(
-            username=user.username,
+            username=audit_actor,
             org_id=org.id,
             action="CREATE_ORGANIZATION",
             target_type="organization",
@@ -199,6 +228,45 @@ def create_organization(
         )
     )
     db.commit()
+
+    email_notification = None
+    if req.send_welcome_email:
+        if not org_admin.email:
+            email_notification = {
+                "requested": True,
+                "sent": False,
+                "source": None,
+                "recipient": None,
+                "error": "Admin email address is not configured.",
+            }
+        else:
+            email_notification = send_user_access_email(
+                db=db,
+                actor=user,
+                request=request,
+                target_user=org_admin,
+                org_name=org.name,
+                event_type="welcome",
+                plain_password=req.admin_password,
+                mail_source="owner",
+                lang=req.lang,
+            )
+            db.add(
+                AuditLog(
+                    username=audit_actor,
+                    org_id=org.id,
+                    action="EMAIL_SENT" if email_notification.get("sent") else "EMAIL_FAILED",
+                    target_type="email",
+                    target_id=str(org_admin.id),
+                    ip_address=get_client_ip(request),
+                    details=(
+                        f"Welcome email for new tenant admin '{org_admin.username}' to '{org_admin.email}' "
+                        f"via source={email_notification.get('source') or 'owner'}: "
+                        f"{'sent' if email_notification.get('sent') else email_notification.get('error')}"
+                    ),
+                )
+            )
+            db.commit()
 
     return {
         "status": "ok",
@@ -211,8 +279,10 @@ def create_organization(
         "admin_user": {
             "id": org_admin.id,
             "username": org_admin.username,
+            "email": org_admin.email,
             "role": org_admin.role,
         },
+        "email_notification": email_notification,
     }
 
 
@@ -558,6 +628,7 @@ def list_all_users(
         {
             "id": u.id,
             "username": u.username,
+            "email": u.email,
             "role": u.role,
             "org_id": u.org_id,
             "org_name": org_map.get(u.org_id, "Platform / Superadmin") if u.org_id else "Platform / Superadmin",
@@ -575,6 +646,7 @@ def list_all_users(
 @router.post("/users")
 def create_user_global(
     req: CreateUserGlobalRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -607,11 +679,16 @@ def create_user_global(
             username=req.username,
             password=req.password,
             role=req.role,
+            email=req.email,
             group_ids=req.group_ids,
             team_ids=req.team_ids,
             all_groups_access=req.all_groups_access,
             include_ungrouped=req.include_ungrouped,
+            send_welcome_email=req.send_welcome_email,
+            mail_source=req.mail_source,
+            lang=req.lang,
         ),
+        request=request,
         current_user=current_user,
         db=db,
     )
@@ -635,6 +712,7 @@ def list_users(
         {
             "id": u.id,
             "username": u.username,
+            "email": u.email,
             "role": u.role,
             "org_id": u.org_id,
             "org_name": org_name,
@@ -653,6 +731,7 @@ def list_users(
 def create_user(
     org_id: int,
     req: CreateUserRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -661,12 +740,23 @@ def create_user(
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
+    if current_user.role != "superadmin" and (req.mail_source or "").strip().lower() == "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenants are not permitted to send emails via the Platform Owner SMTP server.",
+        )
+
     org_rec = db.query(Organization).filter(Organization.id == org_id).first()
     if org_rec and org_rec.slug == "default":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Users cannot be assigned to the virtual Default tenant. Please select a user-created tenant organization.",
         )
+
+    try:
+        clean_email = normalize_email(req.email)
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
 
     username_clean = req.username.strip()
     existing = db.query(User).filter(User.username == username_clean).first()
@@ -682,6 +772,7 @@ def create_user(
 
     new_user = User(
         username=username_clean,
+        email=clean_email,
         password_hash=AuthManager.hash_password(req.password),
         role=req.role,
         org_id=org_id,
@@ -710,7 +801,60 @@ def create_user(
             ensure_default_team_for_org(db, org_id)
 
     db.commit()
-    return {"status": "ok", "user": {"id": new_user.id, "username": new_user.username, "role": new_user.role}}
+
+    email_notification = None
+    if req.send_welcome_email:
+        if not new_user.email:
+            email_notification = {
+                "requested": True,
+                "sent": False,
+                "source": None,
+                "recipient": None,
+                "error": "User has no email address configured.",
+            }
+        else:
+            try:
+                email_notification = send_user_access_email(
+                    db=db,
+                    actor=current_user,
+                    request=request,
+                    target_user=new_user,
+                    org_name=org_rec.name if org_rec else None,
+                    event_type="welcome",
+                    plain_password=req.password,
+                    mail_source=req.mail_source,
+                    lang=req.lang,
+                )
+            except PermissionError as exc:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+
+            db.add(
+                AuditLog(
+                    username=get_audit_username(request, current_user),
+                    org_id=org_id,
+                    action="EMAIL_SENT" if email_notification.get("sent") else "EMAIL_FAILED",
+                    target_type="email",
+                    target_id=str(new_user.id),
+                    ip_address=get_client_ip(request),
+                    details=(
+                        f"Welcome email for '{new_user.username}' to '{new_user.email}' "
+                        f"(source={email_notification.get('source') or 'none'}): "
+                        f"{'sent' if email_notification.get('sent') else email_notification.get('error')}"
+                    ),
+                )
+            )
+            db.commit()
+
+    return {
+        "status": "ok",
+        "user": {
+            "id": new_user.id,
+            "username": new_user.username,
+            "email": new_user.email,
+            "role": new_user.role,
+        },
+        "email_notification": email_notification,
+    }
 
 
 @router.patch("/users/{user_id}")
@@ -743,8 +887,26 @@ def update_user(
                 detail="Only superadmin can assign Tenant Administrator role",
             )
 
+    if current_user.role != "superadmin" and (req.mail_source or "").strip().lower() == "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenants are not permitted to send emails via the Platform Owner SMTP server.",
+        )
+
     prev_role = target_user.role
     prev_org_id = target_user.org_id
+    changes_summary = []
+
+    if req.email is not None:
+        try:
+            clean_email = normalize_email(req.email)
+        except ValueError as err:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
+        if clean_email != target_user.email:
+            target_user.email = clean_email
+            changes_summary.append(
+                f"Email updated to {clean_email}" if clean_email else "Email removed"
+            )
 
     audit_actor = get_audit_username(request, current_user)
     if req.username:
@@ -762,6 +924,7 @@ def update_user(
                 )
             old_username = target_user.username
             target_user.username = new_username
+            changes_summary.append(f"Username updated to {new_username}")
             db.add(
                 AuditLog(
                     username=audit_actor,
@@ -775,6 +938,7 @@ def update_user(
 
     if req.password:
         target_user.password_hash = AuthManager.hash_password(req.password)
+        changes_summary.append("Password reset")
         db.add(
             AuditLog(
                 username=audit_actor,
@@ -786,8 +950,9 @@ def update_user(
                 details=f"Password reset for user '{target_user.username}' by '{audit_actor}'",
             )
         )
-    if req.role:
+    if req.role and req.role != prev_role:
         target_user.role = req.role
+        changes_summary.append(f"Role updated to {req.role}")
     if req.org_id is not None and current_user.role == "superadmin":
         target_org = db.query(Organization).filter(Organization.id == req.org_id).first()
         if not target_org or target_org.slug == "default":
@@ -795,7 +960,9 @@ def update_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Users cannot be assigned to the virtual Default tenant. Please select a user-created tenant organization.",
             )
-        target_user.org_id = target_org.id
+        if target_org.id != target_user.org_id:
+            target_user.org_id = target_org.id
+            changes_summary.append(f"Organization updated to {target_org.name}")
         db.query(UserGroupPermission).filter(UserGroupPermission.user_id == target_user.id).delete()
 
     if req.all_groups_access is not None:
@@ -827,7 +994,147 @@ def update_user(
             ensure_default_team_for_org(db, target_user.org_id)
 
     db.commit()
-    return {"status": "ok", "message": "User updated"}
+
+    email_notification = None
+    if req.send_notification_email:
+        if not target_user.email:
+            email_notification = {
+                "requested": True,
+                "sent": False,
+                "source": None,
+                "recipient": None,
+                "error": "User has no email address configured.",
+            }
+        else:
+            org_obj = (
+                db.query(Organization).filter(Organization.id == target_user.org_id).first()
+                if target_user.org_id
+                else None
+            )
+            try:
+                email_notification = send_user_access_email(
+                    db=db,
+                    actor=current_user,
+                    request=request,
+                    target_user=target_user,
+                    org_name=org_obj.name if org_obj else None,
+                    event_type="updated",
+                    plain_password=req.password if req.password else None,
+                    changes_summary=changes_summary or None,
+                    mail_source=req.mail_source,
+                    lang=req.lang,
+                )
+            except PermissionError as exc:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+
+            db.add(
+                AuditLog(
+                    username=audit_actor,
+                    org_id=target_user.org_id,
+                    action="EMAIL_SENT" if email_notification.get("sent") else "EMAIL_FAILED",
+                    target_type="email",
+                    target_id=str(target_user.id),
+                    ip_address=get_client_ip(request),
+                    details=(
+                        f"Account update email for '{target_user.username}' to '{target_user.email}' "
+                        f"(source={email_notification.get('source') or 'none'}): "
+                        f"{'sent' if email_notification.get('sent') else email_notification.get('error')}"
+                    ),
+                )
+            )
+            db.commit()
+
+    return {
+        "status": "ok",
+        "message": "User updated",
+        "email_notification": email_notification,
+    }
+
+
+@router.post("/users/{user_id}/send-access-email")
+def send_user_access_email_route(
+    user_id: int,
+    req: SendUserAccessEmailRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Send account access instructions (portal URL, username, tenant, role) to a user via authorized SMTP."""
+    if current_user.role not in ("superadmin", "org_admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can send access emails.",
+        )
+
+    if current_user.role != "superadmin" and (req.mail_source or "").strip().lower() == "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenants are not permitted to send emails via the Platform Owner SMTP server.",
+        )
+
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    if current_user.role != "superadmin":
+        if target_user.org_id != current_user.org_id or target_user.role != "group_operator":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied to send email to this user.",
+            )
+
+    if not target_user.email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no email address configured.",
+        )
+
+    org_obj = (
+        db.query(Organization).filter(Organization.id == target_user.org_id).first()
+        if target_user.org_id
+        else None
+    )
+
+    try:
+        result = send_user_access_email(
+            db=db,
+            actor=current_user,
+            request=request,
+            target_user=target_user,
+            org_name=org_obj.name if org_obj else None,
+            event_type="resend",
+            plain_password=None,
+            changes_summary=None,
+            mail_source=req.mail_source,
+            lang=req.lang,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+
+    db.add(
+        AuditLog(
+            username=get_audit_username(request, current_user),
+            org_id=target_user.org_id,
+            action="EMAIL_SENT" if result.get("sent") else "EMAIL_FAILED",
+            target_type="email",
+            target_id=str(target_user.id),
+            ip_address=get_client_ip(request),
+            details=(
+                f"Access instructions email for '{target_user.username}' to '{target_user.email}' "
+                f"(source={result.get('source') or 'none'}): "
+                f"{'sent' if result.get('sent') else result.get('error')}"
+            ),
+        )
+    )
+    db.commit()
+
+    if not result.get("sent"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=result.get("error") or "Failed to send access instructions email.",
+        )
+
+    return {"status": "ok", "email_notification": result}
 
 
 @router.delete("/users/{user_id}")

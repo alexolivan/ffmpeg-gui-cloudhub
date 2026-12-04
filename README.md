@@ -1,7 +1,7 @@
 # ffmpeg-gui-cloudhub
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version: 1.6.2](https://img.shields.io/badge/version-1.6.2-blue.svg)](https://github.com/alexolivan/ffmpeg-gui-cloudhub)
+[![Version: 1.7.0](https://img.shields.io/badge/version-1.7.0-blue.svg)](https://github.com/alexolivan/ffmpeg-gui-cloudhub)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com)
 [![React: 19](https://img.shields.io/badge/React-19.0-61dafb.svg)](https://react.dev)
@@ -56,6 +56,7 @@ In professional broadcast, live production, and remote transmission environments
 - **RBAC Teams & Fine-Grained Node Authorization Claims**: Define reusable team capability templates (with an automatic conservative `Default Operators` template per tenant) and per-appliance overrides for teams or individual operators (`none`, `monitor`, `operate`, `manage`, `admin`) across domains, service/task types, and individual services/tasks. Includes live appliance service/task catalog inspection, reactive `Auto-Monitor` dependency evaluation, orphaned rule cleanup, end-to-end HMAC-SHA256 `authz_assertion` enforcement, and compatibility guards (`HTTP 426` / `WS 4003`) for restricted operators accessing nodes running `ffmpeg-gui < 2.68.0`.
 - **UNIX-Style Seed Prefixes**: Tenant seeds (`slug`) provide strict namespace separation (`[slug]_operator`), preventing cross-tenant username collisions while allowing intuitive, familiar naming.
 - **Cascade Renaming**: Superadmin changes to a tenant seed automatically propagate to associated user logins with collision validation.
+- **Multi-Tenant Email & SMTP Delivery (`v1.7.0`)**: Dedicated **Settings → Email & SMTP** tab with Fernet-encrypted credentials at rest, strict isolation between the Platform Owner SMTP and each Tenant's own SMTP server, and optional onboarding/credential/access email delivery in Tenant and User provisioning flows (Superadmins can choose between Platform Owner SMTP and the Tenant's SMTP server).
 
 ![RBAC Teams & Capability Templates](docs/assets/screenshot3f.png)
 

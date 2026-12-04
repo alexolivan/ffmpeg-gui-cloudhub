@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Organization } from '../../../types/hub';
+import type { Organization, EmailAvailability, EmailNotificationResult } from '../../../types/hub';
 import { PlusIcon, TrashIcon, EditIcon, LayersIcon, UsersIcon, FleetIcon } from '../../Icons';
 
 interface TenantsTabProps {
@@ -8,7 +8,7 @@ interface TenantsTabProps {
 }
 
 export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -21,6 +21,10 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
   const [newAdminUsername, setNewAdminUsername] = useState('');
   const [isCustomAdminUsername, setIsCustomAdminUsername] = useState(false);
   const [newAdminPass, setNewAdminPass] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [sendAdminWelcome, setSendAdminWelcome] = useState(false);
+  const [ownerMailEnabled, setOwnerMailEnabled] = useState(false);
+  const [tenantMailBanner, setTenantMailBanner] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [createErrorMsg, setCreateErrorMsg] = useState<string | null>(null);
 
@@ -49,6 +53,21 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
   useEffect(() => {
     fetchOrgs();
   }, []);
+
+  useEffect(() => {
+    if (!showCreateModal) return;
+    fetch('/api/hub/email/availability', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((avail: EmailAvailability | null) => {
+        const enabled = Boolean(avail?.owner_enabled);
+        setOwnerMailEnabled(enabled);
+        if (!enabled) setSendAdminWelcome(false);
+      })
+      .catch(() => {
+        setOwnerMailEnabled(false);
+        setSendAdminWelcome(false);
+      });
+  }, [showCreateModal]);
 
   const handleNameChange = (val: string) => {
     setNewOrgName(val);
@@ -136,9 +155,34 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
           icon_data: iconToSave,
           admin_username: adminUserToSave,
           admin_password: newAdminPass.trim(),
+          admin_email: newAdminEmail.trim(),
+          send_welcome_email: Boolean(sendAdminWelcome && newAdminEmail.trim() && ownerMailEnabled),
+          lang: i18n.language || 'en',
         }),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        const notif: EmailNotificationResult | undefined = data.email_notification;
+        if (notif?.requested) {
+          if (notif.sent) {
+            setTenantMailBanner({
+              type: 'success',
+              text: t('settings.email.deliverySent', {
+                defaultValue: 'Email sent to {{recipient}} (via {{source}}).',
+                recipient: notif.recipient || newAdminEmail.trim(),
+                source: 'Owner SMTP',
+              }),
+            });
+          } else {
+            setTenantMailBanner({
+              type: 'warning',
+              text: t('settings.email.deliveryFailed', {
+                defaultValue: 'Account saved, but email delivery failed: {{error}}',
+                error: notif.error || 'Unknown SMTP error',
+              }),
+            });
+          }
+        }
         setShowCreateModal(false);
         setNewOrgName('');
         setNewOrgSlug('');
@@ -147,10 +191,11 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
         setNewAdminUsername('');
         setIsCustomAdminUsername(false);
         setNewAdminPass('');
+        setNewAdminEmail('');
+        setSendAdminWelcome(false);
         fetchOrgs();
         onTenantsUpdated?.();
       } else {
-        const data = await res.json().catch(() => ({}));
         setCreateErrorMsg(data.detail || 'Failed to create tenant.');
       }
     } catch (err: any) {
@@ -281,6 +326,8 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
             setNewOrgMonogram('');
             setNewOrgIconData(null);
             setNewAdminPass('');
+            setNewAdminEmail('');
+            setSendAdminWelcome(false);
             setShowCreateModal(true);
           }}
           className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-brand-lime text-black font-bold text-xs tracking-wide hover:bg-brand-lime/90 transition-all shadow-sm cursor-pointer"
@@ -289,6 +336,25 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
           <span>{t('settings.createTenantBtn', 'Create Tenant')}</span>
         </button>
       </div>
+
+      {tenantMailBanner && (
+        <div
+          className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-xs font-mono ${
+            tenantMailBanner.type === 'success'
+              ? 'bg-brand-lime/10 border-brand-lime/30 text-brand-lime'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+          }`}
+        >
+          <span>{tenantMailBanner.type === 'success' ? '✓ ' : '⚠️ '}{tenantMailBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setTenantMailBanner(null)}
+            className="text-xs opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {(() => {
@@ -389,8 +455,8 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
 
       {/* ── Create Tenant Modal ── */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl w-full max-w-md p-6 shadow-2xl relative my-auto">
             <button
               onClick={() => setShowCreateModal(false)}
               className="absolute top-4 right-4 text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-sm cursor-pointer"
@@ -553,6 +619,55 @@ export const TenantsTab: React.FC<TenantsTabProps> = ({ onTenantsUpdated }) => {
                   <span className="text-[10px] text-[var(--text-secondary)] mt-1 block">
                     {t('auth.minChars', 'Minimum 6 characters')}
                   </span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                    {t('settings.email.adminEmailLabel', 'Admin Email (Optional)')}
+                  </label>
+                  <input
+                    type="email"
+                    name="org_admin_email_new"
+                    autoComplete="off"
+                    value={newAdminEmail}
+                    onChange={(e) => setNewAdminEmail(e.target.value)}
+                    placeholder="admin@tenant-domain.com"
+                    className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-brand-lime font-mono"
+                  />
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-[var(--input-bg)] border border-[var(--glass-border)] space-y-1">
+                  <label
+                    className={`flex items-start gap-2 text-xs ${
+                      ownerMailEnabled && newAdminEmail.trim()
+                        ? 'text-[var(--text-primary)] cursor-pointer'
+                        : 'text-[var(--text-secondary)] opacity-60 cursor-not-allowed'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(ownerMailEnabled && newAdminEmail.trim() && sendAdminWelcome)}
+                      disabled={!ownerMailEnabled || !newAdminEmail.trim()}
+                      onChange={(e) => setSendAdminWelcome(e.target.checked)}
+                      className="mt-0.5 rounded accent-brand-lime"
+                    />
+                    <span>
+                      {t(
+                        'settings.email.sendTenantAdminWelcomeCheck',
+                        'Send welcome email to Tenant Admin via Platform Owner SMTP'
+                      )}
+                    </span>
+                  </label>
+                  {!ownerMailEnabled && (
+                    <p className="text-[10px] text-[var(--text-secondary)]">
+                      {t(
+                        'settings.email.ownerSmtpDisabledHint',
+                        'Platform Owner SMTP is not configured/enabled yet (Settings -> Email & SMTP).'
+                      )}
+                    </p>
+                  )}
                 </div>
               </div>
 

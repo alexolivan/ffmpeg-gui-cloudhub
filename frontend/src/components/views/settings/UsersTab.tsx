@@ -1,7 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { User, Organization, NodeGroup, UserRole } from '../../../types/hub';
-import { PlusIcon, TrashIcon, UsersIcon, EditIcon } from '../../Icons';
+import type {
+  User,
+  Organization,
+  NodeGroup,
+  UserRole,
+  EmailAvailability,
+  EmailNotificationResult,
+} from '../../../types/hub';
+import { PlusIcon, TrashIcon, UsersIcon, EditIcon, MailIcon } from '../../Icons';
 
 interface UsersTabProps {
   currentUser: User;
@@ -9,7 +16,7 @@ interface UsersTabProps {
 }
 
 export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [users, setUsers] = useState<User[]>([]);
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [allGroups, setAllGroups] = useState<NodeGroup[]>([]);
@@ -35,6 +42,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
   const [modalOrgId, setModalOrgId] = useState<number>(0);
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [sendWelcomeEmail, setSendWelcomeEmail] = useState(false);
+  const [createMailSource, setCreateMailSource] = useState<'owner' | 'tenant'>('tenant');
+  const [createMailAvail, setCreateMailAvail] = useState<EmailAvailability | null>(null);
   const [newRole, setNewRole] = useState<UserRole>('group_operator');
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
   const [newAllGroupsAccess, setNewAllGroupsAccess] = useState(false);
@@ -49,6 +60,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
   const [editRole, setEditRole] = useState<UserRole>('group_operator');
   const [editPassword, setEditPassword] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editEmail, setEditEmail] = useState('');
+  const [sendUpdateEmail, setSendUpdateEmail] = useState(false);
+  const [editMailSource, setEditMailSource] = useState<'owner' | 'tenant'>('tenant');
+  const [editMailAvail, setEditMailAvail] = useState<EmailAvailability | null>(null);
   const [editOrgId, setEditOrgId] = useState<number>(0);
   const [editSelectedGroupIds, setEditSelectedGroupIds] = useState<number[]>([]);
   const [editAllGroupsAccess, setEditAllGroupsAccess] = useState(false);
@@ -56,6 +71,14 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
   const [editGroupsList, setEditGroupsList] = useState<NodeGroup[]>([]);
   const [isUpdatingUser, setIsUpdatingUser] = useState(false);
   const [editErrorMsg, setEditErrorMsg] = useState<string | null>(null);
+
+  // Access info resend modal & feedback banner
+  const [resendUser, setResendUser] = useState<User | null>(null);
+  const [resendMailSource, setResendMailSource] = useState<'owner' | 'tenant'>('tenant');
+  const [resendMailAvail, setResendMailAvail] = useState<EmailAvailability | null>(null);
+  const [isSendingAccessEmail, setIsSendingAccessEmail] = useState(false);
+  const [resendErrorMsg, setResendErrorMsg] = useState<string | null>(null);
+  const [mailBanner, setMailBanner] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
 
   const isSuperadmin = currentUser.role === 'superadmin';
 
@@ -132,7 +155,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
     }
   }, [selectedOrgId, realOrgs, defaultOrgId]);
 
-  // Load groups for the target tenant inside the create modal
+  // Load groups & email availability for the target tenant inside the create modal
   useEffect(() => {
     const targetOrg = isSuperadmin ? modalOrgId : currentUser.org_id;
     if (targetOrg && targetOrg !== defaultOrgId) {
@@ -149,12 +172,28 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
           setNewAllGroupsAccess(true);
           setNewIncludeUngrouped(false);
         });
+
+      fetch(`/api/hub/email/availability?org_id=${targetOrg}`, { credentials: 'include' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((avail: EmailAvailability | null) => {
+          setCreateMailAvail(avail);
+          if (avail?.allowed_sources?.length) {
+            setCreateMailSource(avail.allowed_sources[0]);
+          } else {
+            setSendWelcomeEmail(false);
+          }
+        })
+        .catch(() => {
+          setCreateMailAvail(null);
+          setSendWelcomeEmail(false);
+        });
     } else {
       setModalGroups([]);
+      setCreateMailAvail(null);
     }
-  }, [modalOrgId, currentUser.org_id, isSuperadmin, defaultOrgId]);
+  }, [modalOrgId, currentUser.org_id, isSuperadmin, defaultOrgId, showCreateModal]);
 
-  // Load groups for the target tenant inside the edit modal
+  // Load groups & email availability for the target tenant inside the edit modal
   useEffect(() => {
     if (editingUser) {
       const targetOrg = isSuperadmin ? editOrgId : currentUser.org_id;
@@ -163,17 +202,108 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
           .then((r) => (r.ok ? r.json() : []))
           .then(setEditGroupsList)
           .catch(() => setEditGroupsList([]));
+
+        fetch(`/api/hub/email/availability?org_id=${targetOrg}`, { credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((avail: EmailAvailability | null) => {
+            setEditMailAvail(avail);
+            if (avail?.allowed_sources?.length) {
+              setEditMailSource(avail.allowed_sources[0]);
+            } else {
+              setSendUpdateEmail(false);
+            }
+          })
+          .catch(() => {
+            setEditMailAvail(null);
+            setSendUpdateEmail(false);
+          });
       } else {
         setEditGroupsList([]);
+        setEditMailAvail(null);
       }
     }
   }, [editingUser, editOrgId, currentUser.org_id, isSuperadmin, defaultOrgId]);
+
+  const applyEmailNotificationBanner = (notif?: EmailNotificationResult | null) => {
+    if (!notif || !notif.requested) return;
+    if (notif.sent) {
+      setMailBanner({
+        type: 'success',
+        text: t('settings.email.deliverySent', {
+          defaultValue: 'Email sent to {{recipient}} (via {{source}}).',
+          recipient: notif.recipient || '',
+          source: notif.source === 'owner' ? 'Owner SMTP' : 'Tenant SMTP',
+        }),
+      });
+    } else {
+      setMailBanner({
+        type: 'warning',
+        text: t('settings.email.deliveryFailed', {
+          defaultValue: 'Account saved, but email delivery failed: {{error}}',
+          error: notif.error || 'Unknown SMTP error',
+        }),
+      });
+    }
+  };
+
+  const openResendAccessModal = (user: User) => {
+    setResendUser(user);
+    setResendErrorMsg(null);
+    const targetOrg = user.org_id || currentUser.org_id;
+    const url = targetOrg
+      ? `/api/hub/email/availability?org_id=${targetOrg}`
+      : '/api/hub/email/availability';
+    fetch(url, { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((avail: EmailAvailability | null) => {
+        setResendMailAvail(avail);
+        if (avail?.allowed_sources?.length) {
+          setResendMailSource(avail.allowed_sources[0]);
+        }
+      })
+      .catch(() => setResendMailAvail(null));
+  };
+
+  const handleConfirmResendAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resendUser) return;
+    setIsSendingAccessEmail(true);
+    setResendErrorMsg(null);
+
+    try {
+      const payload: Record<string, any> = {
+        lang: i18n.language || 'en',
+      };
+      if (isSuperadmin) {
+        payload.mail_source = resendMailSource;
+      }
+      const res = await fetch(`/api/hub/users/${resendUser.id}/send-access-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        applyEmailNotificationBanner(data.email_notification);
+        setResendUser(null);
+      } else {
+        setResendErrorMsg(data.detail || t('settings.email.testError', 'Failed to send email.'));
+      }
+    } catch (err: any) {
+      setResendErrorMsg(err.message || 'Error sending email.');
+    } finally {
+      setIsSendingAccessEmail(false);
+    }
+  };
 
   const openEditUserModal = (user: User) => {
     setEditingUser(user);
     setEditRole(user.role);
     setEditPassword('');
     setShowEditPassword(false);
+    setEditEmail(user.email || '');
+    setSendUpdateEmail(false);
     const targetOrgId = user.org_id && user.org_id !== defaultOrgId ? user.org_id : (realOrgs[0]?.id ?? 0);
     setEditOrgId(targetOrgId);
     setEditSelectedGroupIds(user.group_ids || []);
@@ -210,11 +340,17 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
 
     const payload: Record<string, any> = {
       username: finalUsername,
+      email: editEmail.trim(),
       role: editRole,
       group_ids: editRole === 'group_operator' && !editAllGroupsAccess ? editSelectedGroupIds : [],
       all_groups_access: editRole === 'group_operator' ? editAllGroupsAccess : false,
       include_ungrouped: editRole === 'group_operator' && !editAllGroupsAccess ? editIncludeUngrouped : false,
+      send_notification_email: Boolean(sendUpdateEmail && editEmail.trim() && editMailAvail?.can_send),
+      lang: i18n.language || 'en',
     };
+    if (payload.send_notification_email && isSuperadmin) {
+      payload.mail_source = editMailSource;
+    }
     if (isSuperadmin && editOrgId && editOrgId !== defaultOrgId) {
       payload.org_id = editOrgId;
     }
@@ -230,11 +366,12 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
         body: JSON.stringify(payload),
       });
 
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        applyEmailNotificationBanner(data.email_notification);
         setEditingUser(null);
         fetchUsers();
       } else {
-        const data = await res.json().catch(() => ({}));
         setEditErrorMsg(data.detail || 'Failed to update user.');
       }
     } catch (err: any) {
@@ -265,30 +402,44 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
     setErrorMsg(null);
 
     try {
+      const shouldSendWelcome = Boolean(
+        sendWelcomeEmail && newEmail.trim() && createMailAvail?.can_send
+      );
+      const createPayload: Record<string, any> = {
+        username: finalUsername,
+        password: newPassword,
+        email: newEmail.trim(),
+        role: newRole,
+        org_id: targetOrgId,
+        group_ids: newRole === 'group_operator' && !newAllGroupsAccess ? selectedGroupIds : [],
+        all_groups_access: newRole === 'group_operator' ? newAllGroupsAccess : false,
+        include_ungrouped: newRole === 'group_operator' && !newAllGroupsAccess ? newIncludeUngrouped : false,
+        send_welcome_email: shouldSendWelcome,
+        lang: i18n.language || 'en',
+      };
+      if (shouldSendWelcome && isSuperadmin) {
+        createPayload.mail_source = createMailSource;
+      }
+
       const res = await fetch('/api/hub/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({
-          username: finalUsername,
-          password: newPassword,
-          role: newRole,
-          org_id: targetOrgId,
-          group_ids: newRole === 'group_operator' && !newAllGroupsAccess ? selectedGroupIds : [],
-          all_groups_access: newRole === 'group_operator' ? newAllGroupsAccess : false,
-          include_ungrouped: newRole === 'group_operator' && !newAllGroupsAccess ? newIncludeUngrouped : false,
-        }),
+        body: JSON.stringify(createPayload),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        applyEmailNotificationBanner(data.email_notification);
         setShowCreateModal(false);
         setNewUsername('');
         setNewPassword('');
+        setNewEmail('');
+        setSendWelcomeEmail(false);
         setSelectedGroupIds([]);
         setNewAllGroupsAccess(false);
         setNewIncludeUngrouped(false);
         fetchUsers();
       } else {
-        const data = await res.json().catch(() => ({}));
         setErrorMsg(data.detail || 'Failed to create user.');
       }
     } catch (err: any) {
@@ -351,7 +502,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
         const q = searchQuery.toLowerCase().trim();
         const matchesName = u.username.toLowerCase().includes(q);
         const matchesOrg = u.org_name?.toLowerCase().includes(q);
-        if (!matchesName && !matchesOrg) return false;
+        const matchesEmail = u.email?.toLowerCase().includes(q);
+        if (!matchesName && !matchesOrg && !matchesEmail) return false;
       }
 
       // Role filter
@@ -409,16 +561,32 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 mt-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
                 <span className="text-[11px] text-[var(--text-secondary)] font-mono flex items-center gap-1">
                   🏢 {u.org_name || 'Tenant Organization'}
                 </span>
+                {u.email && (
+                  <span className="text-[11px] text-[var(--text-secondary)] font-mono flex items-center gap-1 truncate max-w-[200px]">
+                    <MailIcon size={12} className="shrink-0 text-brand-lime" />
+                    <span className="truncate">{u.email}</span>
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
           {u.id !== currentUser.id && (isSuperadmin || u.role === 'group_operator') && (
             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              {u.email && (
+                <button
+                  type="button"
+                  onClick={() => openResendAccessModal(u)}
+                  className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-brand-lime hover:bg-white/5 transition-all cursor-pointer"
+                  title={t('settings.email.sendAccessTitle', 'Send Access Info Email')}
+                >
+                  <MailIcon size={15} />
+                </button>
+              )}
               <button
                 onClick={() => openEditUserModal(u)}
                 className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-brand-lime hover:bg-white/5 transition-all cursor-pointer"
@@ -577,6 +745,80 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
     </div>
   );
 
+  const renderMailDeliveryControls = (
+    emailValue: string,
+    checked: boolean,
+    onToggle: (next: boolean) => void,
+    label: string,
+    avail: EmailAvailability | null,
+    selectedSource: 'owner' | 'tenant',
+    onSelectSource: (src: 'owner' | 'tenant') => void
+  ) => {
+    const canSend = Boolean(avail?.can_send && emailValue.trim());
+    return (
+      <div className="p-3 rounded-xl bg-[var(--input-bg)] border border-[var(--glass-border)] space-y-2.5">
+        <label
+          className={`flex items-start gap-2.5 text-xs ${
+            canSend ? 'text-[var(--text-primary)] cursor-pointer' : 'text-[var(--text-secondary)] opacity-60 cursor-not-allowed'
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={canSend && checked}
+            disabled={!canSend}
+            onChange={(e) => onToggle(e.target.checked)}
+            className="mt-0.5 rounded accent-brand-lime"
+          />
+          <span className="font-medium leading-snug">{label}</span>
+        </label>
+
+        {!avail?.can_send ? (
+          <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+            {isSuperadmin
+              ? t(
+                  'settings.email.noSmtpOwnerOrTenantHint',
+                  'Neither Owner nor Tenant SMTP is enabled in Settings -> Email & SMTP.'
+                )
+              : t(
+                  'settings.email.noSmtpTenantHint',
+                  'SMTP not configured for this tenant. Enable it in Settings -> Email & SMTP.'
+                )}
+          </p>
+        ) : !emailValue.trim() ? (
+          <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+            {t('settings.email.enterEmailFirstHint', 'Enter an email address above to enable email delivery.')}
+          </p>
+        ) : (
+          isSuperadmin && (
+            <div className="pt-1 border-t border-[var(--glass-border)] space-y-1">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                {t('settings.email.sourceLabel', 'SMTP Dispatch Server')}
+              </label>
+              <select
+                value={selectedSource}
+                onChange={(e) => onSelectSource(e.target.value as 'owner' | 'tenant')}
+                className="w-full bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--text-primary)] font-mono cursor-pointer"
+              >
+                <option value="tenant" disabled={!avail.tenant_enabled}>
+                  {t('settings.email.sourceTenantOption', {
+                    defaultValue: 'Tenant SMTP ({{sender}})',
+                    sender: avail.tenant_enabled ? avail.tenant_sender || 'enabled' : 'disabled',
+                  })}
+                </option>
+                <option value="owner" disabled={!avail.owner_enabled}>
+                  {t('settings.email.sourceOwnerOption', {
+                    defaultValue: 'Platform Owner SMTP ({{sender}})',
+                    sender: avail.owner_enabled ? avail.owner_sender || 'enabled' : 'disabled',
+                  })}
+                </option>
+              </select>
+            </div>
+          )
+        )}
+      </div>
+    );
+  };
+
   if (isLoading) {
     return (
       <div className="py-12 text-center text-xs font-mono text-[var(--text-secondary)]">
@@ -607,6 +849,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
             setErrorMsg(null);
             setNewUsername('');
             setNewPassword('');
+            setNewEmail('');
+            setSendWelcomeEmail(false);
             setSelectedGroupIds([]);
             setNewRole('group_operator');
             setModalOrgId(selectedOrgId && selectedOrgId !== defaultOrgId ? selectedOrgId : (realOrgs[0]?.id ?? 0));
@@ -619,6 +863,25 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
           <span>{t('settings.createUserBtn', 'Create User')}</span>
         </button>
       </div>
+
+      {mailBanner && (
+        <div
+          className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-xs font-mono ${
+            mailBanner.type === 'success'
+              ? 'bg-brand-lime/10 border-brand-lime/30 text-brand-lime'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+          }`}
+        >
+          <span>{mailBanner.type === 'success' ? '✓ ' : '⚠️ '}{mailBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setMailBanner(null)}
+            className="text-xs opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* ── Search & Role Filters ── */}
       <div className="flex flex-col sm:flex-row items-center gap-3 bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl p-2.5 shadow-sm">
@@ -814,8 +1077,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
 
       {/* ── Edit User Modal ── */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl w-full max-w-md p-6 shadow-2xl relative my-auto">
             <button
               onClick={() => setEditingUser(null)}
               className="absolute top-4 right-4 text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-sm cursor-pointer"
@@ -930,6 +1193,21 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                  {t('settings.email.userEmailLabel', 'Notification Email (Optional)')}
+                </label>
+                <input
+                  type="email"
+                  name="edit_user_email"
+                  autoComplete="off"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  placeholder={t('settings.email.userEmailPlaceholder', 'operator@example.com')}
+                  className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-brand-lime font-mono"
+                />
+              </div>
+
               {editRole === 'group_operator' &&
                 renderOperatorScopeSelector(
                   editGroupsList,
@@ -940,6 +1218,16 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
                   editIncludeUngrouped,
                   setEditIncludeUngrouped
                 )}
+
+              {renderMailDeliveryControls(
+                editEmail,
+                sendUpdateEmail,
+                setSendUpdateEmail,
+                t('settings.email.sendUpdateCheck', 'Notify user by email about account / credential changes'),
+                editMailAvail,
+                editMailSource,
+                setEditMailSource
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-3">
                 <button
@@ -964,8 +1252,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
 
       {/* ── Create User Modal ── */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl w-full max-w-md p-6 shadow-2xl relative my-auto">
             <button
               onClick={() => setShowCreateModal(false)}
               className="absolute top-4 right-4 text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-sm cursor-pointer"
@@ -1071,6 +1359,21 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
                 </select>
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                  {t('settings.email.userEmailLabel', 'Notification Email (Optional)')}
+                </label>
+                <input
+                  type="email"
+                  name="create_user_email"
+                  autoComplete="off"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder={t('settings.email.userEmailPlaceholder', 'operator@example.com')}
+                  className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-brand-lime font-mono"
+                />
+              </div>
+
               {newRole === 'group_operator' &&
                 renderOperatorScopeSelector(
                   modalGroups,
@@ -1081,6 +1384,16 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
                   newIncludeUngrouped,
                   setNewIncludeUngrouped
                 )}
+
+              {renderMailDeliveryControls(
+                newEmail,
+                sendWelcomeEmail,
+                setSendWelcomeEmail,
+                t('settings.email.sendWelcomeCheck', 'Send welcome email with login credentials'),
+                createMailAvail,
+                createMailSource,
+                setCreateMailSource
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-3">
                 <button
@@ -1096,6 +1409,90 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUser, selectedOrgId }
                   className="px-4 py-2 rounded-xl bg-brand-lime text-black font-bold text-xs hover:bg-brand-lime/90 transition-all cursor-pointer disabled:opacity-50"
                 >
                   {isCreating ? t('common.creating', 'Creating...') : t('common.create', 'Create User')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Send Access Info Email Modal ── */}
+      {resendUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-[var(--bg-card)] border border-[var(--glass-border)] rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
+            <button
+              onClick={() => setResendUser(null)}
+              className="absolute top-4 right-4 text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-sm cursor-pointer"
+            >
+              ✕
+            </button>
+            <h3 className="text-base font-bold text-[var(--text-primary)] mb-1 flex items-center gap-2">
+              <MailIcon size={16} className="text-brand-lime" />
+              <span>{t('settings.email.sendAccessTitle', 'Send Access Info Email')}</span>
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)] mb-4">
+              {t('settings.email.sendAccessDesc', {
+                defaultValue: 'Send portal URL, username, tenant, and role instructions to {{username}} ({{email}}).',
+                username: resendUser.username,
+                email: resendUser.email || '',
+              })}
+            </p>
+
+            {resendErrorMsg && (
+              <div className="p-3 mb-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
+                {resendErrorMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmResendAccess} className="space-y-4">
+              {!resendMailAvail?.can_send ? (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs">
+                  {isSuperadmin
+                    ? t('settings.email.noSmtpOwnerOrTenantHint', 'Neither Owner nor Tenant SMTP is enabled in Settings -> Email & SMTP.')
+                    : t('settings.email.noSmtpTenantHint', 'SMTP not configured for this tenant. Enable it in Settings -> Email & SMTP.')}
+                </div>
+              ) : isSuperadmin ? (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                    {t('settings.email.sourceLabel', 'SMTP Dispatch Server')}
+                  </label>
+                  <select
+                    value={resendMailSource}
+                    onChange={(e) => setResendMailSource(e.target.value as 'owner' | 'tenant')}
+                    className="w-full bg-[var(--input-bg)] border border-[var(--glass-border)] rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] font-mono cursor-pointer"
+                  >
+                    <option value="tenant" disabled={!resendMailAvail.tenant_enabled}>
+                      {t('settings.email.sourceTenantOption', {
+                        defaultValue: 'Tenant SMTP ({{sender}})',
+                        sender: resendMailAvail.tenant_enabled ? resendMailAvail.tenant_sender || 'enabled' : 'disabled',
+                      })}
+                    </option>
+                    <option value="owner" disabled={!resendMailAvail.owner_enabled}>
+                      {t('settings.email.sourceOwnerOption', {
+                        defaultValue: 'Platform Owner SMTP ({{sender}})',
+                        sender: resendMailAvail.owner_enabled ? resendMailAvail.owner_sender || 'enabled' : 'disabled',
+                      })}
+                    </option>
+                  </select>
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setResendUser(null)}
+                  className="px-4 py-2 rounded-xl bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs cursor-pointer"
+                >
+                  {t('common.cancel', 'Cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSendingAccessEmail || !resendMailAvail?.can_send}
+                  className="px-4 py-2 rounded-xl bg-brand-lime text-black font-bold text-xs hover:bg-brand-lime/90 transition-all cursor-pointer disabled:opacity-40"
+                >
+                  {isSendingAccessEmail
+                    ? t('settings.email.sending', 'Sending Email...')
+                    : t('settings.email.sendAccessBtn', 'Send Access Email')}
                 </button>
               </div>
             </form>

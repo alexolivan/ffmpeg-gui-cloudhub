@@ -163,6 +163,7 @@ def export_backup_json(
             sections["users"].append(
                 {
                     "username": u.username,
+                    "email": u.email,
                     "password_hash": u.password_hash,
                     "role": u.role,
                     "org_slug": u.organization.slug if u.organization else None,
@@ -495,9 +496,11 @@ def import_backup_payload(
                 )
 
                 user = db.query(User).filter(User.username == uname).first()
+                u_email = (u_data.get("email") or "").strip() or None
                 if not user:
                     user = User(
                         username=uname,
+                        email=u_email,
                         password_hash=p_hash,
                         role=u_role,
                         org_id=parent_org.id if parent_org and u_role != "superadmin" else None,
@@ -509,6 +512,7 @@ def import_backup_payload(
                 else:
                     # Do not alter current active user to prevent accidental session disconnection
                     if user.id != current_user.id:
+                        user.email = u_email
                         user.password_hash = p_hash
                         user.role = u_role
                         user.all_groups_access = u_all_groups

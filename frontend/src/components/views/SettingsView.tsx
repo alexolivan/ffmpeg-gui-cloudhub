@@ -7,8 +7,9 @@ import { TenantsTab } from './settings/TenantsTab';
 import { GroupsTab } from './settings/GroupsTab';
 import { UsersTab } from './settings/UsersTab';
 import { TeamsTab } from './settings/TeamsTab';
+import { EmailSmtpTab } from './settings/EmailSmtpTab';
 import { BackupRestoreTab } from './settings/BackupRestoreTab';
-import { GearIcon, ShieldIcon, LayersIcon, UsersIcon, ExportIcon } from '../Icons';
+import { GearIcon, ShieldIcon, LayersIcon, UsersIcon, ExportIcon, MailIcon } from '../Icons';
 
 interface SettingsViewProps {
   currentUser: User;
@@ -55,6 +56,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       { id: 'groups', label: t('settings.tabs.groups', 'Appliance Groups'), icon: <LayersIcon size={16} /> },
       { id: 'users', label: t('settings.tabs.users', 'Users & RBAC'), icon: <UsersIcon size={16} /> },
       { id: 'teams', label: t('settings.tabs.teams', 'Teams & Permissions'), icon: <ShieldIcon size={16} /> },
+      { id: 'email', label: t('settings.tabs.email', 'Email & SMTP'), icon: <MailIcon size={16} /> },
       { id: 'backup', label: t('settings.tabs.backup', 'Backup & Restore'), icon: <ExportIcon size={16} /> }
     );
   }
@@ -122,6 +124,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
         {activeTab === 'teams' && (isSuperadmin || isOrgAdmin) && (
           <TeamsTab currentUser={currentUser} selectedOrgId={selectedOrgId} />
+        )}
+        {activeTab === 'email' && (isSuperadmin || isOrgAdmin) && (
+          <EmailSmtpTab currentUser={currentUser} selectedOrgId={selectedOrgId} />
         )}
         {activeTab === 'backup' && (isSuperadmin || isOrgAdmin) && (
           <BackupRestoreTab
